@@ -39,6 +39,18 @@
 //   function public.part_position() — the SAME function the Matrix Component
 //   Lifecycle Report (Σ Part totals tab) uses, so both always agree.
 //   Read-only.
+//
+// 16-11-2026: added get_bluecard_answers — every Blue Card question and its
+//   answer, per unit or across a contract: Identity fields, build checks
+//   (COMPLETED / NOT COMPLETED, values, rework notes), FAT and PDI items
+//   (PASS / FAIL, remarks), who answered each and when. Reads weapon_builds,
+//   weapon_fat_results and weapon_pdi_results. Read-only; nothing else changed.
+// 16-11-2026: added get_build_progress — Production Progress for ANY project
+//   (RLL, XRGL40, GRN40) from v_build_progress, the same method as the Matrix
+//   Production Progress screen; and get_production_plan — Louis's Production
+//   Plan (on target / behind / urgent / this week / ahead / next week) with
+//   the same rules as the Project Report e-mail. Read-only. The existing RLL
+//   tools are unchanged.
 // ============================================================
 
 const { createClient } = require('@supabase/supabase-js');
@@ -282,6 +294,47 @@ PART AUDIT — WHERE ARE THE PARTS (component trace):
 - HAMMER, TRIGGER, CHANGE LEVER and COVER FRONT are bought on one PO for both
   2026 400 RLL and 2026 1100 XRGL: ISOs, ESOs or WOs for them under either
   contract are normal, never a wrong allocation.
+
+BUILD PROGRESS AND THE PRODUCTION PLAN — ALL PROJECTS:
+- XRGL40 and GRN40 build progress ("how far is XRGL", "what is holding up the
+  GRN40 sights", "which XRGL assemblies are built", "what must still be
+  ordered for GRN40") -> get_build_progress with the project. It also serves
+  RLL when someone asks for the Production Progress screen figures (the
+  cards: units assembled, buildable now, secured, lines needing sourcing).
+  The four RLL questions above keep their own tools.
+  Give the cards first, then the gating line, then assemblies or parts to
+  source as asked. It is the MATERIAL position (sets), never build time.
+- "Are we on target", "what is behind / urgent", "what is planned this week
+  / next week", "what is Louis's plan for XRGL" -> get_production_plan
+  (project optional — all plan projects if none named). Lead with the on
+  target line, then behind and urgent with "what's being done" (the remark
+  on the plan; say "no note" when there is none), then this week.
+  Progress % on the plan is typed by the planner — it is not measured.
+- Plan names and Matrix project names differ: "RLL37/38 — Indonesia 400" =
+  2026 400 RLL, "XRGL40-2026-2027" = 2026 1100 XRGL, "GRN40 - 2026-2027" =
+  2026 1100 GRN. Never add projects together.
+
+BLUE CARD — THE ANSWERS ON THE CARDS (tablet build cards, FAT, PDI):
+- Any question about what was recorded on a Blue Card -> get_bluecard_answers:
+  "show the card for RLL 260126", "trigger pull on 260126", "who did FAT on
+  260172", "which guns failed / did not complete Cylinder Alignment", "which
+  guns still have FAT open", "how many Indonesia guns passed PDI", "what did
+  OP 12 check today". Pass serial for one unit; card_type and/or contract for
+  a group; question for one check by its tablet name; answer=fail /
+  not_answered / pass to filter; operator for one person's work.
+- Answer with the tablet's own question wording. Build checks say COMPLETED /
+  NOT COMPLETED (never PASS / FAIL); PASS / FAIL only for FAT and PDI items.
+  GO / NO-GO and N/A are shown as recorded. Give the operator (OP number) and
+  time for each answer when asked who / when.
+- Each contract and card type stands on its own: never add launchers (RLL,
+  XRGL40) and GRN40 sights together, and never add contracts together.
+- A rework note means the check was NOT COMPLETED first and fixed later —
+  say who failed it, who fixed it and the note, word for word.
+- "Not answered" means nothing is recorded on the tablet — never assume it
+  was done. Guns FAT'd before 12 Nov 2026 have no Cylinder Alignment answer
+  on FAT; say so rather than calling it a failure.
+- For how many guns are built / serial counts use get_rll_units_built; this
+  tool is for what is written on the cards.
 
 SOURCE AND TIME ON EVERY ANSWER:
 - Every tool result has _meta with sources (plain names) and data_read_at.
@@ -629,6 +682,49 @@ const TOOLS = [
     input_schema: { type: 'object', properties: {
       part: { type: 'string', description: 'Part number (e.g. 1E1-3D-CA, suffix allowed), part name (e.g. HAMMER) or PO line reference (e.g. POA31125-R/7-B1).' }
     }, required: ['part'] }
+  },
+  {
+    name: 'get_bluecard_answers',
+    description: 'Every Blue Card question and its recorded answer (tablet build cards, FAT, PDI). '
+      + 'With a serial: the whole card of that unit — Identity fields, every build check '
+      + '(COMPLETED / NOT COMPLETED, GO / NO-GO, measured values, rework notes), every FAT and PDI '
+      + 'item (PASS / FAIL, remarks), who answered each (OP number) and when. Without a serial: '
+      + 'per contract / card type, either one question across all units (question=) or where '
+      + 'each unit stands (build checks done, FAT, PDI, open fails). Use for "show the card for '
+      + '<serial>", "trigger pull on <serial>", "which guns failed <check>", "who did FAT on '
+      + '<serial>", "which guns still have PDI open".',
+    input_schema: { type: 'object', properties: {
+      serial:    { type: 'string', description: 'Launcher serial (e.g. RLL 260126 or 260126) or GRN40 sight serial. Part of a serial is fine.' },
+      card_type: { type: 'string', description: 'RLL, XRGL40 or GRN40 (optional).' },
+      contract:  { type: 'string', description: 'Contract name or part of it, e.g. Indonesia (optional).' },
+      question:  { type: 'string', description: 'A check / item name as on the tablet, e.g. Trigger Pull, Cylinder Alignment, Headspace, Functioning (optional).' },
+      stage:     { type: 'string', description: 'build, fat, pdi or any (default any).' },
+      answer:    { type: 'string', description: 'any (default), fail (NOT COMPLETED / FAIL / NO-GO), pass, or not_answered.' },
+      operator:  { type: 'string', description: 'Operator number — only answers recorded by this operator (optional).' },
+      show_all:  { type: 'boolean', description: 'List up to 200 units instead of 40.' }
+    }}
+  },
+  {
+    name: 'get_build_progress',
+    description: 'Production Progress for ANY project — RLL, XRGL40 or GRN40 — exactly as the Matrix Production '
+      + 'Progress screen counts it (v_build_progress): units assembled, assembly completion %, buildable now, '
+      + 'secured incl. WIP and on order, lines needing sourcing, the gating line, every assembly\'s sets '
+      + '(built / buildable now / in process / on order / no cover) and the parts still to source. '
+      + 'Material position, not build time. Use for XRGL40 and GRN40 progress, and for the screen\'s figures on RLL.',
+    input_schema: { type: 'object', properties: {
+      project:  { type: 'string', description: 'Matrix project, e.g. 2026 1100 XRGL, 2026 1100 GRN, 2026 400 RLL — or just XRGL / GRN / RLL.' },
+      show_all: { type: 'boolean', description: 'List up to 200 assemblies / parts instead of 15.' }
+    }, required: ['project'] }
+  },
+  {
+    name: 'get_production_plan',
+    description: 'The Production Plan (Louis\'s plan) per project for the current plan week: on target for the planned '
+      + 'end date or not, activities behind, urgent (with the remark saying what is being done), planned this week, '
+      + 'ahead, next week. Same rules as the Production Plan screen and the Project Report e-mail.',
+    input_schema: { type: 'object', properties: {
+      project:  { type: 'string', description: 'Plan project or part of its name (RLL / Indonesia / XRGL / GRN). Leave out for all projects.' },
+      show_all: { type: 'boolean', description: 'List up to 100 activities per section instead of 12.' }
+    }}
   }
 ];
 
@@ -2740,6 +2836,9 @@ const DATA_SOURCES = {
   service_orders:          'Open/closed service orders (LSO/ESO) — parts out on external processes',
   rejection_tracking:      'QC rejections per delivery/part with status and quantities',
   weapon_serials:          'Blue Card serial register: serial, card_type, status per contract',
+  weapon_builds:           'Blue Card build cards: one per unit — identity fields, contract_name, trolley, status, checks (prefer get_bluecard_answers)',
+  weapon_fat_results:      'Blue Card FAT answers: unit_serial, card_type, item_id, result, remarks, inspected_by, inspected_at (prefer get_bluecard_answers)',
+  weapon_pdi_results:      'Blue Card PDI answers: unit_serial, card_type, item_id, result, remarks, inspected_by, inspected_at (prefer get_bluecard_answers)',
   // Purchasing / finance
   po_lines:                'PO delivery lines: po_number, description, qty_ordered, qty_received, unit_price (excl VAT), committed_date, line_status',
   component_pricing:       'Component Pricing screen records (invoice unit prices): stock_item_id, item_name, stock_code, supplier, po_number, invoice_number, unit_price, price_date, product',
@@ -2871,6 +2970,598 @@ async function query_data(args) {
   }
 }
 
+// ── 16-11-2026: get_build_progress — Production Progress for ANY project ────
+// RLL, XRGL40 and GRN40. A port of the Matrix Production Progress screen
+// (frm_production_progress.py, LIVE copy of 5 Nov 2026) and of the same
+// model in send-reports (computeBuildProgress): reads v_build_progress for
+// the project, build_dependencies, build_roots + stock_items for the top
+// assembly (never a line of the view), and counts complete SETS recursively
+// with the build ladder ("moved up"). Cards: units assembled, assembly
+// completion, buildable now, secured incl. WIP and on order, lines needing
+// sourcing, the gating line; plus every assembly's bands and the parts to
+// source. Read-only. The older RLL tools (v_rll_* views) are unchanged.
+async function bpResolveProject(arg) {
+  const { data, error } = await supabase.from('projects')
+    .select('project_name, product, target_qty, start_date, end_date, status').not('target_qty', 'is', null);
+  if (error) return { error: `Could not read projects: ${error.message}` };
+  const list = (data || []).filter(p => num(p.target_qty) > 0);
+  const q = String(arg || '').trim().toLowerCase();
+  if (!q) return { candidates: list.map(p => p.project_name) };
+  let hit = list.filter(p => String(p.project_name).toLowerCase() === q);
+  if (!hit.length) hit = list.filter(p => String(p.project_name).toLowerCase().includes(q));
+  if (!hit.length) {
+    const prod = q.includes('xrgl') ? 'XRGL' : q.includes('grn') ? 'GRN' : (q.includes('rll') || q.includes('indonesia')) ? 'RLL' : '';
+    if (prod) hit = list.filter(p => String(p.project_name).toUpperCase().includes(prod) || String(p.product || '').toUpperCase().includes(prod));
+  }
+  if (hit.length === 1) return { project: hit[0] };
+  return { candidates: (hit.length ? hit : list).map(p => p.project_name) };
+}
+
+async function get_build_progress(projectArg, showAll) {
+  const res = await bpResolveProject(projectArg);
+  if (res.error) return res;
+  if (!res.project) return { error: projectArg ? `More than one project (or none) fits "${projectArg}" — say which one.` : 'Say which project.',
+    projects_with_a_target: res.candidates };
+  const proj = res.project;
+  const name = proj.project_name;
+  const target = num(proj.target_qty);
+  const [prog, deps, rootRes] = await Promise.all([
+    fetchAll('v_build_progress', '*', { mod: q => q.eq('project_name', name), maxRows: 5000 }),
+    fetchAll('build_dependencies', '*', { order: 'sequence_no', maxRows: 2000 }),
+    proj.product ? supabase.from('build_roots').select('root_component_id').eq('product', proj.product).eq('active', true).limit(1)
+                 : Promise.resolve({ data: [] })
+  ]);
+  if (prog.error) return { error: prog.error };
+  const rows = prog.data || [];
+  if (!rows.length) return { error: `v_build_progress has no lines for project "${name}".` };
+  const gaps = [];
+  if (deps.error) gaps.push('Build Sequence rules could not be read — "holds up" names are missing.');
+  const depRows = deps.error ? [] : deps.data;
+
+  // parent names (labels only) and the top assembly
+  const have = new Set(rows.map(r => r.component_id).filter(Boolean));
+  const codes = [...new Set(rows.map(r => r.dependant_code).filter(c => c && !have.has(c)))];
+  const rootCode = rootRes && rootRes.data && rootRes.data[0] ? rootRes.data[0].root_component_id : null;
+  const lookCodes = [...new Set([...codes, rootCode].filter(Boolean))];
+  const parentNames = new Map();
+  let top = null;
+  if (lookCodes.length) {
+    const { data: si } = await supabase.from('stock_items')
+      .select('component_id, item_name, stock_code, stock_qty, qty_quarantine').in('component_id', lookCodes);
+    for (const s of si || []) {
+      parentNames.set(s.component_id, s.item_name);
+      if (s.component_id === rootCode && !top) {
+        const avail = Math.max(num(s.stock_qty) - num(s.qty_quarantine), 0);
+        top = { component_id: rootCode, dependant_code: null, item_name: s.item_name || rootCode, stock_code: s.stock_code || '',
+                available_qty: avail, raw_store_qty: avail, holding_qty: 0, in_process_qty: 0, on_order_qty: 0, _top: true };
+      }
+    }
+  }
+  if (!top && !rows.some(r => !r.dependant_code)) gaps.push('The top assembly (build_roots) could not be read — units assembled / buildable now / secured show 0.');
+
+  // ── model (same rules as the screen) ──
+  const n0 = (v, d = 0) => (v === null || v === undefined || isNaN(Number(v))) ? d : Number(v);
+  const byId = new Map(), children = new Map();
+  for (const r of rows) {
+    if (r.component_id) byId.set(String(r.component_id), r);
+    const p = r.dependant_code ? String(r.dependant_code) : '';
+    if (p) { if (!children.has(p)) children.set(p, []); children.get(p).push(r); }
+  }
+  const partKey = r => `${String(r.item_name || '').trim().toUpperCase()}|${String(r.stock_code || '').trim().toUpperCase()}`;
+  const cnt = new Map();
+  for (const r of rows) if (!r.component_id) cnt.set(partKey(r), (cnt.get(partKey(r)) || 0) + 1);
+  const shared = new Set([...cnt].filter(([, n]) => n > 1).map(([k]) => k));
+  for (const r of rows) { const phys = (r.raw_store_qty === null || r.raw_store_qty === undefined) ? r.available_qty : r.raw_store_qty; r._phys_qty = Math.max(n0(phys), 0); }
+  const movedUp = new Map();
+  const mu = (k, path) => {
+    if (movedUp.has(k)) return movedUp.get(k);
+    if (path.has(k)) return 0;
+    const row = byId.get(k); if (!row) return 0;
+    const parent = byId.get(String(row.dependant_code || '').trim());
+    if (!parent) { movedUp.set(k, 0); return 0; }
+    const req = n0(row.req_per_unit) || 1;
+    const v = req * (Math.max(n0(parent._phys_qty), 0) + mu(String(parent.component_id || '').trim(), new Set([...path, k])));
+    movedUp.set(k, v); return v;
+  };
+  for (const k of byId.keys()) mu(k, new Set());
+  const isShared = r => !r.component_id && shared.has(partKey(r));
+  const moved = r => {
+    const cid = String(r.component_id || '').trim();
+    if (!cid && isShared(r)) {
+      const parent = byId.get(String(r.dependant_code || '')); if (!parent) return 0;
+      const req = n0(r.req_per_unit, 1) || 1;
+      return Math.max(req * (n0(parent._phys_qty) + moved(parent)), 0);
+    }
+    return cid ? Math.max(n0(movedUp.get(cid)), 0) : 0;
+  };
+  const parentLabel = r => { const c = String(r.dependant_code || ''); const p = byId.get(c); return p && p.item_name ? String(p.item_name) : (parentNames.get(c) || c); };
+  const lineName = r => isShared(r) ? `${r.item_name || ''} · in ${parentLabel(r)}` : String(r.item_name || '');
+  const builtOf = r => Math.max(n0(r.available_qty), 0) + moved(r);
+  const qtyFor = (r, mode) => { let q = n0(r.available_qty); if (mode !== 'ready') q += n0(r.holding_qty) + n0(r.in_process_qty); if (mode === 'order') q += n0(r.on_order_qty); return Math.max(q, 0); };
+  const capCache = new Map();
+  const capacity = (r, mode, seen) => {
+    const cid = r.component_id ? String(r.component_id) : `#${rows.indexOf(r)}`;
+    const key = `${cid}|${mode}`;
+    if (capCache.has(key)) return capCache.get(key);
+    seen = new Set(seen || []); if (seen.has(cid)) return 0; seen.add(cid);
+    let own = qtyFor(r, mode);
+    const kids = children.get(r.component_id ? String(r.component_id) : '') || [];
+    if (kids.length) {
+      let fk = null;
+      for (const k of kids) { const req = n0(k.req_per_unit, 1) || 1; const sets = Math.floor(capacity(k, mode, seen) / req); fk = fk === null ? sets : Math.min(fk, sets); }
+      own += Math.max(fk || 0, 0);
+    }
+    capCache.set(key, own); return own;
+  };
+  const isAssembly = r => (children.get(r.component_id ? String(r.component_id) : '') || []).length > 0 || !!r.is_assembly_group || r.build_status === 'CONTAINER';
+  const heldUpBy = (part, limit = 4) => {
+    const cid = part.component_id ? String(part.component_id) : '', pc = part.dependant_code ? String(part.dependant_code) : '';
+    let start = '';
+    if (pc && byId.has(pc)) start = pc; else if (cid && byId.has(cid) && isAssembly(byId.get(cid))) start = cid;
+    if (!start) return '';
+    const waiters = new Map();
+    for (const d of depRows) { const p = d.depends_on_component_id ? String(d.depends_on_component_id) : '', c = d.component_id ? String(d.component_id) : ''; if (p && c) { if (!waiters.has(p)) waiters.set(p, []); waiters.get(p).push(c); } }
+    const out = [], seen = new Set([start]), queue = [start];
+    while (queue.length) { const node = queue.shift(); for (const nx of waiters.get(node) || []) { if (seen.has(nx)) continue; seen.add(nx); queue.push(nx); const r = byId.get(nx); if (r) out.push(String(r.item_name || '')); } }
+    const first = byId.get(start);
+    const names = (first ? [String(first.item_name || '')] : []).concat(out).filter(Boolean);
+    return names.length ? names.slice(0, limit).join(', ') + (names.length > limit ? ` +${names.length - limit} more` : '') : '';
+  };
+
+  // ── cards (the screen's top row) ──
+  const roots = rows.filter(r => !r.dependant_code);
+  const root = roots.length ? roots[0] : top;
+  let built = 0, buildable = 0, secured = 0;
+  if (root && target > 0) {
+    built = Math.min(Math.max(n0(root.available_qty), 0), target);
+    buildable = Math.min(capacity(root, 'ready'), target);
+    secured = Math.min(capacity(root, 'order'), target);
+  }
+  const orderRows = rows.filter(r => r.build_status !== 'CONTAINER').map(r => {
+    const need = Math.max(n0(r.need_total), 0), eff = Math.max(need - moved(r), 0);
+    const src = Math.max(eff - Math.max(n0(r.available_qty), 0) - Math.max(n0(r.holding_qty), 0) - Math.max(n0(r.in_process_qty), 0) - Math.max(n0(r.on_order_qty), 0), 0);
+    return { r, eff, src };
+  });
+  const toSource = orderRows.filter(x => x.src > 0).sort((a, b) => b.src - a.src);
+  const asm = rows.filter(isAssembly);
+  const asmPct = asm.length && target > 0 ? Math.round(asm.reduce((s, r) => s + Math.min(builtOf(r), target), 0) / (asm.length * target) * 100) : null;
+  const real = rows.filter(r => r.build_status !== 'CONTAINER');
+  let gating = null;
+  if (real.length) {
+    const cover = r => { const need = n0(r.need_total); return need > 0 ? builtOf(r) / need : 1; };
+    let lim = real[0]; for (const r of real) if (cover(r) < cover(lim)) lim = r;
+    const held = heldUpBy(lim), mv = moved(lim);
+    gating = `${lineName(lim)} — ${Math.floor(n0(lim.available_qty))} of ${Math.floor(n0(lim.need_total))} in store`
+      + (mv > 0 ? ` (+${Math.floor(mv)} already built into assemblies)` : '') + (held ? `; holds up ${held}` : '');
+  }
+  // every assembly: built / buildable / in process / on order / gap (sets, capped to the target)
+  const bands = r => {
+    if (target <= 0) return null;
+    const mv = moved(r);
+    const b = Math.min(builtOf(r), target), rd = Math.min(capacity(r, 'ready') + mv, target),
+          wp = Math.min(capacity(r, 'wip') + mv, target), od = Math.min(capacity(r, 'order') + mv, target);
+    return { built: Math.floor(b), buildable_now: Math.floor(Math.max(rd - b, 0)), in_process: Math.floor(Math.max(wp - rd, 0)),
+             on_order: Math.floor(Math.max(od - wp, 0)), no_cover: Math.floor(Math.max(target - od, 0)) };
+  };
+  const assemblies = asm.filter(r => r.build_status !== 'CONTAINER').map(r => ({ assembly: lineName(r), ...bands(r),
+      holds_up: heldUpBy(r, 3) || undefined }))
+    .sort((a, b) => (a.built - b.built) || String(a.assembly).localeCompare(String(b.assembly)));
+  const cap = showAll ? 200 : 15;
+  const out = {
+    project: name, product: proj.product || null, target: target,
+    project_dates: { start: proj.start_date || null, end: proj.end_date || null },
+    cards: { units_assembled: `${Math.floor(built)} / ${target}`, assembly_completion_pct: asmPct,
+      buildable_now: `${Math.floor(buildable)} / ${target}`, secured_incl_wip_and_on_order: `${Math.floor(secured)} / ${target}`,
+      lines_needing_sourcing: toSource.length },
+    gating_line: gating,
+    assemblies_total: assemblies.length, assemblies_shown: Math.min(assemblies.length, cap), assemblies: assemblies.slice(0, cap),
+    to_source_total: toSource.length,
+    to_source: toSource.slice(0, cap).map(x => ({ line: lineName(x.r), code: x.r.stock_code || '', need: Math.floor(x.eff),
+      in_store: Math.floor(n0(x.r.available_qty)), holding_and_in_process: Math.floor(n0(x.r.holding_qty) + n0(x.r.in_process_qty)),
+      on_order: Math.floor(n0(x.r.on_order_qty)), short: Math.floor(x.src),
+      eta: x.r.supplier_latest_eta ? String(x.r.supplier_latest_eta).slice(0, 10) : null, eta_passed: !!x.r.eta_overdue })),
+    basis: 'Same method and view as the Matrix Production Progress screen (v_build_progress): complete SETS counted from the top '
+      + 'assembly down, built = in store + already built into the assembly above. Material position only — not build time.',
+    gaps
+  };
+  return capPayload(out, 'assemblies');
+}
+
+// ── 16-11-2026: get_production_plan — Louis's Production Plan, any project ──
+// Same rules as the Production Plan screen (get_activity_health /
+// schedule_health) and the Project Report e-mail (send-reports): health per
+// activity for the CURRENT plan week, behind / urgent / this week / ahead /
+// next week, and on target = projected end (Friday of the latest end week)
+// against the planned end saved on the plan (production_plan_meta).
+const PLAN_WEEK1 = '2026-05-25';     // = frm_production_plan.WEEK1_DATE
+const PLAN_AMBER_DAYS = 7;
+const planAddDays = (d, n) => { const t = new Date(d + 'T00:00:00Z'); t.setUTCDate(t.getUTCDate() + n); return t.toISOString().slice(0, 10); };
+const planWeekOf = d => Math.max(1, Math.floor((Date.parse(d + 'T00:00:00Z') - Date.parse(PLAN_WEEK1 + 'T00:00:00Z')) / 86400000 / 7) + 1);
+function planHealth(a, cw) {
+  const status = String(a.status || 'Not Started'), ws = num(a.week_start) || 1, we = num(a.week_end) || 1;
+  if (status === 'Complete') return 'complete';
+  if (status === 'Delayed') return 'delayed';
+  if (cw > we) return 'overdue';
+  if (cw >= ws && status === 'Not Started') return 'at_risk';
+  if (ws <= cw && cw <= we && status === 'In Progress') return 'on_track';
+  if (cw < ws) return 'upcoming';
+  return 'normal';
+}
+function planExpected(a, cw) {
+  const ws = num(a.week_start) || 1, we = num(a.week_end) || 1;
+  if (cw < ws) return 0; if (cw > we) return 100;
+  return Math.round(100 * (cw - ws + 1) / Math.max(1, we - ws + 1));
+}
+async function get_production_plan(projectArg, showAll) {
+  const acts = await fetchAll('production_plan_activities', '*', { order: 'id', maxRows: 10000 });
+  if (acts.error) return { error: acts.error };
+  let metaErr = '';
+  const meta = await fetchAll('production_plan_meta', '*', { order: 'project_name' });
+  if (meta.error) metaErr = meta.error;
+  const planned = new Map((meta.data || []).filter(m => m.project_name && m.planned_end_date)
+    .map(m => [m.project_name, String(m.planned_end_date).slice(0, 10)]));
+  const names = [...new Set((acts.data || []).map(a => String(a.project_name || '')).filter(Boolean))].sort();
+  const q = String(projectArg || '').trim().toLowerCase();
+  let pick_ = names;
+  if (q) {
+    pick_ = names.filter(n => n.toLowerCase() === q);
+    if (!pick_.length) pick_ = names.filter(n => n.toLowerCase().includes(q));
+    if (!pick_.length) {
+      const prod = q.includes('xrgl') ? 'XRGL' : q.includes('grn') ? 'GRN' : (q.includes('rll') || q.includes('indonesia')) ? 'RLL' : '';
+      if (prod) pick_ = names.filter(n => n.toUpperCase().includes(prod));
+    }
+    if (!pick_.length) return { error: `No Production Plan project fits "${projectArg}".`, plan_projects: names };
+  }
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
+  const cw = planWeekOf(today);
+  const weekMon = planAddDays(PLAN_WEEK1, (cw - 1) * 7);
+  const cap = showAll ? 100 : 12;
+  const projects = pick_.map(project => {
+    const rows = acts.data.filter(a => a.project_name === project)
+      .sort((a, b) => (num(a.sort_order) - num(b.sort_order)) || (num(a.id) - num(b.id)));
+    const mk = (a, note) => {
+      const o = { activity: a.activity || '', category: a.category || '', owner: a.owner || '', status: a.status || 'Not Started',
+        progress_pct: Math.round(num(a.progress)), weeks: `${num(a.week_start) || 1}–${num(a.week_end) || 1}` };
+      if (note) o.note = note;
+      const rm = [a.remarks, a.remarks_2, a.remarks_3].map(x => String(x || '').trim()).filter(Boolean).join(' / ');
+      if (rm) o.whats_being_done = rm;
+      return o;
+    };
+    const counts = { on_track: 0, at_risk: 0, behind: 0, complete: 0, not_due_yet: 0 };
+    const thisWeek = [], behind = [], urgentExtra = [], ahead = [], nextWeek = [];
+    for (const a of rows) {
+      const h = planHealth(a, cw), ws = num(a.week_start) || 1, we = num(a.week_end) || 1, pg = Math.round(num(a.progress));
+      if (h === 'complete') counts.complete++;
+      else if (h === 'overdue' || h === 'delayed') counts.behind++;
+      else if (h === 'at_risk' && ws < cw) counts.at_risk++;
+      else if (h === 'on_track') counts.on_track++;
+      else if (h === 'upcoming' || h === 'at_risk') counts.not_due_yet++;
+      if (ws <= cw && cw <= we && h !== 'complete') thisWeek.push(mk(a));
+      if (h === 'overdue') behind.push(mk(a, `${cw - we} week${cw - we === 1 ? '' : 's'} past its end week, ${pg}% done`));
+      else if (h === 'delayed') behind.push(mk(a, 'marked Delayed on the plan'));
+      if (h === 'at_risk' && ws < cw) urgentExtra.push(mk(a, `should have started in week ${ws}, still Not Started`));
+      else if (h === 'on_track' && we === cw && pg < 50) urgentExtra.push(mk(a, `ends this week, only ${pg}% done`));
+      if (h === 'complete' && we > cw) ahead.push(mk(a, `complete ${we - cw} week${we - cw === 1 ? '' : 's'} early`));
+      else if (h === 'on_track' && pg > planExpected(a, cw) + 10) ahead.push(mk(a, `${pg}% done, calendar says ${planExpected(a, cw)}%`));
+      if (ws === cw + 1 && h !== 'complete') nextWeek.push(mk(a));
+    }
+    const urgent = [...behind, ...urgentExtra];
+    const maxEnd = rows.length ? Math.max(...rows.map(a => num(a.week_end) || 1)) : 0;
+    const projected = maxEnd ? planAddDays(planAddDays(PLAN_WEEK1, (maxEnd - 1) * 7), 4) : null;
+    const pe = planned.get(project) || null;
+    let verdict;
+    if (pe && projected) {
+      const delta = Math.round((Date.parse(projected + 'T00:00:00Z') - Date.parse(pe + 'T00:00:00Z')) / 86400000);
+      verdict = delta <= 0 ? `ON TARGET — projected end ${projected} is ${-delta} day(s) before the planned end ${pe}`
+        : `NOT ON TARGET (${delta <= PLAN_AMBER_DAYS ? 'at risk' : 'delayed'}) — projected end ${projected} is ${delta} day(s) after the planned end ${pe}`;
+    } else verdict = metaErr ? `Planned end date could not be read (${metaErr})` : 'No planned end date set on the plan — on-target cannot be judged';
+    const total = rows.length;
+    const lst = x => ({ total: x.length, items: x.slice(0, cap) });
+    return { project, on_target: verdict, planned_end: pe, projected_end: projected,
+      activities: total, complete: counts.complete, complete_pct: total ? Math.round(100 * counts.complete / total) : 0,
+      average_progress_pct: total ? Math.round(rows.reduce((s, a) => s + num(a.progress), 0) / total) : 0,
+      now: counts, urgent_with_a_note: urgent.filter(x => x.whats_being_done).length, urgent_without_a_note: urgent.filter(x => !x.whats_being_done).length,
+      behind: lst(behind), urgent: lst(urgent), this_week: lst(thisWeek), ahead: lst(ahead), next_week: lst(nextWeek) };
+  });
+  return { plan_week: cw, week_starting: weekMon, projects,
+    basis: 'Production Plan rules (same as the Production Plan screen and the Project Report e-mail): behind = past its end week and not '
+      + 'Complete, or marked Delayed; at risk = should have started and is still Not Started; on target = projected end (Friday of the '
+      + 'latest end week on the plan) on or before the planned end. Progress % is what is typed on the plan; "calendar says" = share of the '
+      + 'activity\'s weeks that has passed. Report e-mail uses the coming Monday\'s week; this uses the current week.' };
+}
+
+// ── 16-11-2026: get_bluecard_answers — every Blue Card question and answer ──
+// Reads the tablet records straight from the database (read-only):
+//   weapon_builds        one build card per unit: Identity fields + checks
+//                        (checks = { cXX: {result, value, assy_no, timestamp,
+//                        rework_note, rework_by, rework_at, failed_by} })
+//   weapon_fat_results   one row per unit per FAT item (result, remarks,
+//                        inspected_by, inspected_at; GRN40: accepted, notes,
+//                        country)
+//   weapon_pdi_results   same for PDI
+// The question texts below are copied from the Blue Card app
+// (bluecardpwa js/cardconfig.js and js/fatpdi_config.js, v1.39, 16/11/2026).
+// Keep them in step when a check is added there. Item ids never change.
+// Display rule (QMS manager): build checks read COMPLETED / NOT COMPLETED
+// (stored PASS / FAIL; GO / NO-GO and N/A unchanged); PASS / FAIL wording is
+// only for FAT and PDI.
+const _BC_GUN_CHECKS = [
+  ['c01', 'Cylinder Spacer Size — Front', 'mm'], ['c02', 'Cylinder Spacer Size — Rear', 'mm'],
+  ['c03', 'Spacer Friction Size — Front', 'mm'], ['c04', 'Spacer Friction Size — Rear', 'mm'],
+  ['c05', 'Flash Gap: GO & NO-GO'], ['c06', 'Manual Advance'], ['c07', 'Cylinder Alignment'],
+  ['c08', 'Cylinder Torque'], ['c09', 'Trigger Pull'], ['c10', 'Firing Pin Protrusion'],
+  ['c11', 'Centre Lock Pin-Lock'], ['c12', 'Headspace'], ['c13', 'Front Grip'], ['c14', 'Rear Stiffness']
+];
+const BC_CHECKS = {
+  RLL: [..._BC_GUN_CHECKS, ['c15', 'Barrel: GO & NO-GO'], ['c16', 'Stock Movement'],
+        ['c17', 'Cylinder Torque-Sim'], ['c18', 'General Finish']],
+  XRGL40: [..._BC_GUN_CHECKS, ['c15', 'Sight Movement'], ['c16', 'Barrel: GO & NO-GO'],
+           ['c17', 'Stock Movement'], ['c18', 'Cylinder Torque-Sim'], ['c19', 'General Finish']],
+  GRN40: [['s01', 'PCB GRN40 ASSY — PROGRAMMING'], ['s02', 'PCB GRN40 ASSY — COATING'],
+          ['s03', 'PCB GRN40 ASSY — TESTING'], ['s04', 'BATTERY PCB ASSY'], ['s05', 'BATTERY CAP ASSY'],
+          ['s06', 'CLICKER ASSY (2)'], ['s07', 'MEMBRANE SWITCH-Testing'], ['s08', 'OPTICAL ASSY'],
+          ['s09', 'RANGE PLATE ASSY LH — ENGRAVING'], ['s10', 'RANGE PLATE ASSY RH — ENGRAVING'],
+          ['s11', 'RETICLE HOUSING ASSY'], ['s12', 'TUBE ASSY — LENS'], ['s13', 'TUBE ASSY — RETICLE'],
+          ['s14', 'TUBE ASSY — WINDOW'], ['s15', 'TUBE ASSY — LEAK TEST'],
+          ['s16', 'SIGHT BODY ASSY — PROCESS 1'], ['s17', 'SIGHT BODY ASSY — PROCESS 2'],
+          ['s18', 'SIGHT BODY ASSY — PROCESS 3'], ['s19', 'SIGHT BODY ASSY — PROCESS 4'],
+          ['s20', 'GRN40 SIGHT — FINAL ASSY'], ['s21', 'GRN40 SIGHT — ZEROING']]
+};
+const BC_FATPDI = {
+  RLL: {
+    FAT: ['RES-QC-20', [['f01', 'General Finish & Cosmetics'], ['f02', 'Functioning'], ['f03', 'Butt Stock'],
+      ['f04', 'Safety Catch & Trigger Mechanism'], ['f05', 'Index Pin'], ['f06', 'Manual Release'],
+      ['f07', 'Cylinder Torque'], ['f13', 'Cylinder Alignment'], ['f08', 'Headspace'], ['f09', 'Minimum Bore'],
+      ['f10', 'Maximum Bore'], ['f11', 'Firing Pin Protrusion'], ['f12', 'Simulator Test (Pressure TBC)']]],
+    PDI: ['RES-QC-21', [['p01', 'General Finish & Cosmetics'], ['p02', 'Functioning'], ['p03', 'Butt Stock'],
+      ['p04', 'Safety Catch & Trigger Mechanism'], ['p05', 'Index Pin'], ['p06', 'Manual Release'],
+      ['p07', 'Cylinder Torque'], ['p08', 'Headspace'], ['p09', 'Minimum Bore'], ['p10', 'Maximum Bore'],
+      ['p11', 'Firing Pin Protrusion']]]
+  },
+  XRGL40: {
+    FAT: ['RES-QC-08', [['f01', 'General Finish & Cosmetics'], ['f02', 'Functioning'], ['f03', 'Butt Stock'],
+      ['f04', 'Sight Elevation'], ['f05', 'Safety Catch & Trigger Mechanism'], ['f06', 'Index Pin'],
+      ['f07', 'Manual Release'], ['f08', 'Cylinder Torque'], ['f13', 'Cylinder Alignment'], ['f09', 'Headspace'],
+      ['f10', 'Minimum Bore'], ['f11', 'Maximum Bore'], ['f12', 'Firing Pin Protrusion']]],
+    PDI: ['RES-QC-14', [['p01', 'General Finish & Cosmetics'], ['p02', 'Functioning'], ['p03', 'Butt Stock'],
+      ['p04', 'Sight Elevation'], ['p05', 'Safety Catch & Trigger Mechanism'], ['p06', 'Index Pin'],
+      ['p07', 'Manual Release'], ['p08', 'Cylinder Torque'], ['p09', 'Headspace'], ['p10', 'Minimum Bore'],
+      ['p11', 'Maximum Bore'], ['p12', 'Firing Pin Protrusion']]]
+  },
+  GRN40: {
+    FAT: ['RES-QC-16 Final Acceptance Checklist', [['f01', 'General Finish'], ['f02', 'Switch On'],
+      ['f03', 'Enable Night Vision'], ['f04', 'Automatic Adjustment to Light Conditions'], ['f05', 'Switch Off'],
+      ['f06', 'Elevation Test — Secure Location in Ranges'], ['f07', 'Sight Zero Adjustable — Up and Down'],
+      ['f08', 'Sight Zero Adjustable — Left and Right']]],
+    PDI: ['RES-QC-16', [['p01', 'General Finish'], ['p02', 'Switch On'], ['p03', 'Switch Off'],
+      ['p04', 'Enable Night Vision'], ['p05', 'Automatic Adjustment to Light Conditions'],
+      ['p06', 'Elevation Test — Secure Location in Ranges'], ['p07', 'Sight Zero Adjustable Up and Down'],
+      ['p08', 'Sight Zero Adjustable Left and Right']]]
+  }
+};
+const BC_FAIL = new Set(['FAIL', 'NO-GO', 'NOGO', 'NO GO']);
+const BC_PASS = new Set(['PASS', 'GO']);
+
+function bcTime(raw) {
+  if (!raw) return null;
+  const t = new Date(raw);
+  if (isNaN(t.getTime())) return String(raw);
+  return new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Johannesburg', day: '2-digit', month: 'short',
+    year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(t).replace(',', '');
+}
+const bcNorm = s => String(s || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+const bcCardType = s => {
+  const u = bcNorm(s);
+  if (!u) return '';
+  if (u.startsWith('RLL')) return 'RLL';
+  if (u.startsWith('XRGL')) return 'XRGL40';
+  if (u.startsWith('GRN')) return 'GRN40';
+  return String(s).toUpperCase();
+};
+// build checks: COMPLETED / NOT COMPLETED wording; GO / NO-GO / N/A as stored
+function bcBuildWord(r) {
+  const u = String(r || '').toUpperCase();
+  if (u === 'PASS') return 'COMPLETED';
+  if (u === 'FAIL') return 'NOT COMPLETED';
+  return u || null;
+}
+const bcIsFail = r => BC_FAIL.has(String(r || '').toUpperCase());
+
+async function get_bluecard_answers(args) {
+  const a = args || {};
+  const serialQ = bcNorm(a.serial);
+  const ct = bcCardType(a.card_type);
+  const contractQ = String(a.contract || '').trim().toLowerCase();
+  const qText = String(a.question || '').trim().toLowerCase();
+  const stage = String(a.stage || 'any').toLowerCase();          // build | fat | pdi | any
+  const want = String(a.answer || 'any').toLowerCase();          // any | fail | pass | not_answered
+  const opQ = bcNorm(a.operator);
+  const showAll = a.show_all === true;
+
+  const byType = q => (ct ? q.eq('card_type', ct) : q);
+  const [bRes, fRes, pRes] = await Promise.all([
+    fetchAll('weapon_builds', '*', { mod: byType, order: 'id', maxRows: 6000 }),
+    // stable paging: one row per unit + item
+    fetchAll('weapon_fat_results', '*', { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 }),
+    fetchAll('weapon_pdi_results', '*', { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 })
+  ]);
+  if (bRes.error) return { error: `Could not read the build cards: ${bRes.error}` };
+  const gaps = [];
+  if (fRes.error) gaps.push(`FAT results could not be read: ${fRes.error}`);
+  if (pRes.error) gaps.push(`PDI results could not be read: ${pRes.error}`);
+
+  // one unit per card type + serial (guns by launcher serial, GRN40 by sight serial)
+  const units = new Map();
+  const unitOf = (cardType, serial) => {
+    const key = `${cardType}|${bcNorm(serial)}`;
+    if (!units.has(key)) units.set(key, { card_type: cardType, serial: String(serial || '').trim(), build: null, FAT: [], PDI: [] });
+    return units.get(key);
+  };
+  let cancelled = 0;
+  for (const b of bRes.data || []) {
+    const t = bcCardType(b.card_type);
+    const s = t === 'GRN40' ? (b.sight_serial || b.launcher_serial) : (b.launcher_serial || b.sight_serial);
+    if (!s) continue;
+    if (/CANCEL/i.test(String(b.status || ''))) { cancelled++; continue; }
+    const u = unitOf(t, s);
+    // the newest card wins if a serial was ever carded twice
+    if (!u.build || String(b.created_at || '') > String(u.build.created_at || '')) u.build = b;
+  }
+  for (const [stg, res] of [['FAT', fRes], ['PDI', pRes]]) {
+    for (const r of res.data || []) {
+      if (!r.unit_serial) continue;
+      unitOf(bcCardType(r.card_type), r.unit_serial)[stg].push(r);
+    }
+  }
+
+  // filters on the unit: serial, contract
+  let list = [...units.values()];
+  if (serialQ) list = list.filter(u => bcNorm(u.serial).includes(serialQ)
+    || (u.build && (bcNorm(u.build.launcher_serial).includes(serialQ) || bcNorm(u.build.sight_serial).includes(serialQ))));
+  const contractOf = u => String((u.build && u.build.contract_name) || '').trim();
+  if (contractQ) list = list.filter(u => contractOf(u).toLowerCase().includes(contractQ));
+
+  // the answers of one unit, every question in the app's order
+  const answersOf = u => {
+    const out = [];
+    const checks = (u.build && u.build.checks && typeof u.build.checks === 'object') ? u.build.checks : {};
+    for (const [id, label, unit] of (BC_CHECKS[u.card_type] || [])) {
+      const c = checks[id] || {};
+      const row = { stage: 'Build check', q: label, answer: bcBuildWord(c.result),
+        fail: bcIsFail(c.result), pass: BC_PASS.has(String(c.result || '').toUpperCase()),
+        by: c.assy_no ? `OP ${c.assy_no}` : null, at: bcTime(c.timestamp) };
+      if (c.value !== undefined && c.value !== null && c.value !== '') row.value = unit ? `${c.value} ${unit}` : c.value;
+      if (c.rework_note) row.rework = { note: c.rework_note, failed_by: c.failed_by ? `OP ${c.failed_by}` : null,
+        fixed_by: c.rework_by ? `OP ${c.rework_by}` : null, at: bcTime(c.rework_at) };
+      if (!u.build) row.answer = null;
+      out.push(row);
+    }
+    for (const stg of ['FAT', 'PDI']) {
+      const cfg = (BC_FATPDI[u.card_type] || {})[stg];
+      if (!cfg) continue;
+      const got = new Map(u[stg].map(r => [r.item_id, r]));
+      for (const [id, label] of cfg[1]) {
+        const r = got.get(id) || {};
+        const res = String(r.result || '').toUpperCase() || null;
+        out.push({ stage: stg, q: label, answer: res, fail: bcIsFail(res), pass: BC_PASS.has(res || ''),
+          by: r.inspected_by ? `OP ${r.inspected_by}` : null, at: bcTime(r.inspected_at) });
+      }
+    }
+    return out;
+  };
+  const stageOk = row => stage === 'any' || stage === '' ||
+    (stage.startsWith('build') && row.stage === 'Build check') || row.stage.toLowerCase() === stage;
+  const answerOk = row => want === 'any' || want === '' ||
+    (want === 'fail' && row.fail) || (want === 'pass' && row.pass) ||
+    (want === 'not_answered' && !row.answer);
+  const opOk = row => !opQ || bcNorm(row.by).includes(opQ);
+  const group = u => `${contractOf(u) || '(no contract on the card)'} — ${u.card_type === 'GRN40' ? 'Sights' : 'Launchers'} (${u.card_type})`;
+  const head = u => {
+    const b = u.build || {};
+    return pick({ serial: u.serial, card_type: u.card_type, contract: contractOf(u) || null,
+      card_status: u.build ? b.status : 'no build card', trolley: b.trolley_number, position: b.trolley_position,
+      card_started_by: b.operator_number ? `OP ${b.operator_number}` : null, card_started: bcTime(b.created_at),
+      signed_off_by: b.qa_operator ? `OP ${b.qa_operator}` : null, signed_off: bcTime(b.completed_at) },
+      ['serial', 'card_type', 'contract', 'card_status', 'trolley', 'position', 'card_started_by', 'card_started', 'signed_off_by', 'signed_off']);
+  };
+  const remarksOf = (u, stg) => [...new Set(u[stg].map(r => String(r.remarks || '').trim()).filter(Boolean))].join(' | ') || null;
+  const notes = ['Build checks read COMPLETED / NOT COMPLETED (PASS / FAIL wording is only used for FAT and PDI).',
+    'Guns (RLL / XRGL40) and GRN40 sights are separate card types — never add them together.',
+    'FAT item "Cylinder Alignment" was added on 12 Nov 2026: guns FAT\'d before then have no answer for it.'];
+  if (cancelled) notes.push(`${cancelled} cancelled card(s) left out.`);
+
+  if (!list.length) {
+    return { matched_units: 0, note: 'No Blue Card unit matches. Check the serial, contract or card type.',
+      filters: pick(a, ['serial', 'card_type', 'contract', 'question', 'stage', 'answer', 'operator']), gaps };
+  }
+
+  // ── ONE unit (or a few): the whole card, every question with its answer ──
+  if (serialQ && list.length <= 3) {
+    const cards = list.map(u => {
+      const rows = answersOf(u);
+      const b = u.build || {};
+      const skip = new Set(['id', 'checks', 'card_type', 'contract_name', 'status', 'trolley_number', 'trolley_position',
+        'operator_number', 'created_at', 'qa_operator', 'completed_at', 'updated_at']);
+      const identity = {};
+      for (const [k, v] of Object.entries(b)) {
+        if (skip.has(k) || v === null || v === undefined || v === '' || /photo|image|base64|signature/i.test(k)) continue;
+        if (typeof v === 'object') continue;
+        if (typeof v === 'string' && v.length > 120) continue;
+        identity[k] = /(_at|_date|session_start)$/.test(k) ? bcTime(v) : v;
+      }
+      const part = s => rows.filter(r => r.stage === s).filter(r => stageOk(r) && answerOk(r) && opOk(r))
+        .map(r => pick(r, ['q', 'answer', 'value', 'by', 'at', 'rework']));
+      const sum = s => { const x = rows.filter(r => r.stage === s);
+        return { answered: x.filter(r => r.answer).length, of: x.length, failed: x.filter(r => r.fail).map(r => r.q),
+                 not_answered: x.filter(r => !r.answer).map(r => r.q) }; };
+      return { ...head(u), identity,
+        build_checks: part('Build check'), build_summary: sum('Build check'),
+        fat: { doc: ((BC_FATPDI[u.card_type] || {}).FAT || [])[0], answers: part('FAT'), summary: sum('FAT'), remarks: remarksOf(u, 'FAT') },
+        pdi: { doc: ((BC_FATPDI[u.card_type] || {}).PDI || [])[0], answers: part('PDI'), summary: sum('PDI'), remarks: remarksOf(u, 'PDI') } };
+    });
+    return capPayload({ matched_units: cards.length, units: cards, notes, gaps }, 'units');
+  }
+
+  // ── many units, ONE question (e.g. "which guns failed Cylinder Alignment") ──
+  const cap = showAll ? 200 : 40;
+  if (qText) {
+    const rows = [];
+    const totals = {};
+    const asked = new Set();
+    for (const u of list) {
+      const hits = answersOf(u).filter(r => r.q.toLowerCase().includes(qText) && stageOk(r));
+      for (const r of hits) {
+        asked.add(`${r.stage}: ${r.q}`);
+        const g = `${group(u)} · ${r.stage}: ${r.q}`;
+        totals[g] = totals[g] || { units: 0, answered: 0, completed_or_pass: 0, not_completed_or_fail: 0, not_answered: 0 };
+        const t = totals[g]; t.units++;
+        if (r.answer) t.answered++; else t.not_answered++;
+        if (r.pass) t.completed_or_pass++;
+        if (r.fail) t.not_completed_or_fail++;
+        if (answerOk(r) && opOk(r)) rows.push({ serial: u.serial, contract: contractOf(u) || null, trolley: (u.build || {}).trolley_number,
+          stage: r.stage, q: r.q, answer: r.answer || 'not answered', value: r.value, by: r.by, at: r.at,
+          rework: r.rework ? r.rework.note : undefined });
+      }
+    }
+    if (!asked.size) {
+      return { error: `No Blue Card question matches "${a.question}". Questions are named as on the tablet, e.g. Trigger Pull, Cylinder Alignment, Headspace, Functioning, Minimum Bore.` };
+    }
+    rows.sort((x, y) => String(x.contract).localeCompare(String(y.contract)) || String(x.serial).localeCompare(String(y.serial)));
+    return capPayload({ question_matched: [...asked], totals_per_contract: totals, rows_total: rows.length,
+      shown: Math.min(rows.length, cap), rows: rows.slice(0, cap), notes, gaps }, 'rows');
+  }
+
+  // ── many units, no question: where each unit stands, per stage ──
+  const rows = [];
+  const totals = {};
+  for (const u of list) {
+    const all = answersOf(u).filter(r => opOk(r));
+    if (opQ && !all.some(r => r.by)) continue;
+    const s = st => { const x = all.filter(r => r.stage === st);
+      return { done: x.filter(r => r.answer).length, of: answersOf(u).filter(r => r.stage === st).length,
+               fails: x.filter(r => r.fail).map(r => r.q) }; };
+    const bc = s('Build check'), fat = s('FAT'), pdi = s('PDI');
+    const anyFail = bc.fails.length || fat.fails.length || pdi.fails.length;
+    const anyOpen = bc.done < bc.of || fat.done < fat.of || pdi.done < pdi.of;
+    const g = group(u);
+    totals[g] = totals[g] || { units: 0, card_signed_off: 0, build_checks_all_done: 0, fat_all_pass: 0, pdi_all_pass: 0, units_with_a_fail: 0 };
+    const t = totals[g]; t.units++;
+    if (u.build && String(u.build.status || '').toUpperCase() === 'COMPLETE') t.card_signed_off++;
+    if (bc.done === bc.of) t.build_checks_all_done++;
+    if (fat.of && fat.done === fat.of && !fat.fails.length) t.fat_all_pass++;
+    if (pdi.of && pdi.done === pdi.of && !pdi.fails.length) t.pdi_all_pass++;
+    if (anyFail) t.units_with_a_fail++;
+    if (want === 'fail' && !anyFail) continue;
+    if (want === 'not_answered' && !anyOpen) continue;
+    if (want === 'pass' && (anyFail || anyOpen)) continue;
+    rows.push({ ...head(u), build_checks: `${bc.done}/${bc.of}`, fat: `${fat.done}/${fat.of}`, pdi: `${pdi.done}/${pdi.of}`,
+      not_completed_or_failed: [...bc.fails.map(q => `Build: ${q}`), ...fat.fails.map(q => `FAT: ${q}`), ...pdi.fails.map(q => `PDI: ${q}`)] });
+  }
+  rows.sort((x, y) => String(x.contract).localeCompare(String(y.contract)) || String(x.serial).localeCompare(String(y.serial)));
+  return capPayload({ totals_per_contract: totals, rows_total: rows.length, shown: Math.min(rows.length, cap),
+    rows: rows.slice(0, cap), notes, gaps }, 'rows');
+}
+
 // ── Router ──────────────────────────────────────────────────────────────────
 
 // ── 01-11-2026: get_part_position — one database function for bot + Matrix ─
@@ -2937,6 +3628,9 @@ const TOOL_SOURCES = {
   get_project_financial_summary: ['projects', 'v_po_line_commitment'],
   list_projects:                 ['projects'],
   get_part_position:             ['po_lines', 'supplier_po', 'po_deliveries', 'rejection_tracking', 'stock_items', 'service_orders', 'annealing_batches', 'work_orders', 'component_movements'],
+  get_bluecard_answers:          ['weapon_builds', 'weapon_fat_results', 'weapon_pdi_results'],
+  get_build_progress:            ['v_build_progress', 'build_dependencies', 'build_roots', 'stock_items', 'projects'],
+  get_production_plan:           ['production_plan_activities', 'production_plan_meta'],
 };
 const SOURCE_LABELS = {
   v_rll_build_readiness: 'RLL Build Readiness', v_grn40_build_readiness: 'GRN40 Build Readiness',
@@ -2947,7 +3641,10 @@ const SOURCE_LABELS = {
   component_movements: 'stock movements', projects: 'projects', weapon_serials: 'Blue Card serial register',
   work_orders: 'work orders', v_po_payables: 'PO payables', v_finance_po_reconciliation: 'Finance reconciliation',
   v_payment_forecast_lines: 'payment forecast', v_po_line_commitment: 'PO commitments',
-  production_snapshots: 'daily production snapshots', annealing_batches: 'annealing batches'
+  production_snapshots: 'daily production snapshots', annealing_batches: 'annealing batches',
+  weapon_builds: 'Blue Card build cards', weapon_fat_results: 'Blue Card FAT', weapon_pdi_results: 'Blue Card PDI',
+  v_build_progress: 'Production Progress', build_roots: 'top assemblies',
+  production_plan_activities: 'Production Plan', production_plan_meta: 'Production Plan end dates'
 };
 const saClock = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Johannesburg', day: '2-digit',
   month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).replace(',', '');
@@ -2989,6 +3686,9 @@ async function runToolCore(name, input) {
     if (name === 'query_data')                    return await query_data(input);
     if (name === 'list_projects')                 return await list_projects();
     if (name === 'get_part_position')             return await get_part_position(input.part);
+    if (name === 'get_bluecard_answers')          return await get_bluecard_answers(input);
+    if (name === 'get_build_progress')            return await get_build_progress(input.project, input.show_all === true);
+    if (name === 'get_production_plan')           return await get_production_plan(input.project, input.show_all === true);
     return { error: `Unknown tool: ${name}` };
   } catch (err) {
     return { error: `Tool ${name} failed: ${err.message}` };
