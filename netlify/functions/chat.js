@@ -51,6 +51,26 @@
 //   Plan (on target / behind / urgent / this week / ahead / next week) with
 //   the same rules as the Project Report e-mail. Read-only. The existing RLL
 //   tools are unchanged.
+// 27-11-2026: added get_cashflow — Finance's Cashflow (the cf_ tables of the
+//   Matrix Cashflow screen, frm_cashflow.py), with the same sums as that
+//   screen: cash on hand, lowest point, first shortfall, income / expenses /
+//   surplus per month in US$ and Rand, actual vs forecast, what is due in a
+//   month, PO amounts scheduled / still to schedule, per contract, bank
+//   balances against the cashflow, and the what-ifs (Rand rate, contract
+//   income late). Read-only; nothing else changed.
+// 27-11-2026 (Gerhard): THE CASHFLOW AND COMPANY FINANCIALS ARE LIMITED to
+//   Siva, Fritz and Gerhard, behind a PIN. get_cashflow,
+//   get_project_financial_summary and the contract-money sources (contracts,
+//   project_deposits, contract_opex, project_fund_transfers) answer only when
+//   BOTH are true: the name on the chat page is one of FINANCE_USERS (Netlify
+//   variable, comma-separated first names; default siva,fritz,gerhard) AND the
+//   Finance PIN entered on the chat page (🔒 Finance) equals the Netlify
+//   variable FINANCE_PIN. No FINANCE_PIN set = closed for everybody. The PIN
+//   is never written to a log or sent to the AI model. PO information (open
+//   POs, payables, payment schedule, supplier spend, reconciliation) and the
+//   unit cost are general information and stay open, as before. New page
+//   mode "finance_check" tells the chat page whether a PIN was accepted.
+//   get_cashflow what-if: income_late_for delays the income of ONE contract.
 // ============================================================
 
 const { createClient } = require('@supabase/supabase-js');
@@ -294,6 +314,54 @@ PART AUDIT — WHERE ARE THE PARTS (component trace):
 - HAMMER, TRIGGER, CHANGE LEVER and COVER FRONT are bought on one PO for both
   2026 400 RLL and 2026 1100 XRGL: ISOs, ESOs or WOs for them under either
   contract are normal, never a wrong allocation.
+
+THE CASHFLOW AND COMPANY FINANCIALS ARE LIMITED:
+- The cashflow (cash position, projections, runway, what-ifs) and the project
+  financial summary answer only for authorised people who have entered the
+  Finance PIN on this page. PO information (open POs, payables, payment
+  schedule, supplier spend, reconciliation) and unit cost are general
+  information and open to everyone.
+- When a tool returns restricted=true, give its "say" text in one or two
+  sentences and stop. Do NOT try another tool or query_data to get cashflow
+  figures another way, never ask for the PIN in the chat (it is entered with
+  the 🔒 Finance button at the top of the page, never typed as a message),
+  and do not repeat cashflow amounts from earlier in this conversation.
+
+CASHFLOW — FINANCE'S CASHFLOW (projections, cash position, runway):
+- Any question about cash, the cashflow, projections or runway -> get_cashflow:
+  "what is our cash position", "when do we run short", "what is the lowest
+  point", "how many months of runway", "what do we pay in December", "what
+  income is expected and when", "what does the Indonesia contract still cost
+  us", "which POs are not fully scheduled", "does the cashflow agree with the
+  bank", "what if the Rand weakens by R1", "what if the customer pays 2 months
+  late", "what if the Indonesia contract is delayed by a month".
+- A contract delayed / paid late: income_late_months, with income_late_for =
+  the contract when ONE contract is named (leave it out for all contracts).
+  Show effect_on_closing_cash_usd as a small table (real, what-if, change),
+  then the new lowest point and first shortfall next to the real ones. Say
+  that only the INCOME moves — the expenses stay where Finance scheduled
+  them — so it shows the cash gap the delay opens.
+  view=summary (default) for position / projection; view=month with month for
+  what is due in one month; view=lines with section / contract / search for
+  detail; view=po for PO amounts against what is scheduled; view=banks for
+  bank balances against the cashflow. rate_change and income_late_months are
+  the what-ifs.
+- Lead with the answer a CEO needs: cash on hand now, the lowest point ahead
+  and when, the first shortfall month (or that there is none), then one
+  compact month table. Give US$ first (the base) and Rand next to it.
+- ALWAYS say what kind of figure it is: ACTUAL (closed month), FORECAST (open
+  month), COMMITTED (a PO amount) or BUDGET (an estimate, no PO yet). Never
+  call a forecast an actual. Say how many months are closed.
+- A what-if is never saved and is never the real cashflow — say "what-if"
+  and show the real figure next to it.
+- This is the cashflow as Finance captured it. It is a different source from
+  the PO payables tools (get_payables_summary, get_payment_schedule), which
+  come from Matrix POs and the payment sync — never add the two together,
+  and if they differ, say they are two different sources.
+- Sections marked "not counted" are shown but are not in the surplus /
+  shortfall. Never work out profit or margin from the cashflow.
+- If the cashflow has no bank balances captured, say it has not been checked
+  against the bank.
 
 BUILD PROGRESS AND THE PRODUCTION PLAN — ALL PROJECTS:
 - XRGL40 and GRN40 build progress ("how far is XRGL", "what is holding up the
@@ -724,6 +792,28 @@ const TOOLS = [
     input_schema: { type: 'object', properties: {
       project:  { type: 'string', description: 'Plan project or part of its name (RLL / Indonesia / XRGL / GRN). Leave out for all projects.' },
       show_all: { type: 'boolean', description: 'List up to 100 activities per section instead of 12.' }
+    }}
+  },
+  {
+    name: 'get_cashflow',
+    description: 'Finance\'s Cashflow (Matrix MANAGEMENT → Cashflow), same sums as that screen. view=summary: cash on hand, '
+      + 'lowest point ahead, first shortfall, runway, income / expenses / net / closing per month in US$ and Rand, each month '
+      + 'ACTUAL (closed) or FORECAST, per section and per contract. view=month: everything due in one month, largest first. '
+      + 'view=lines: detail for a section / contract / supplier / PO. view=po: PO amounts (committed) against what is scheduled. '
+      + 'view=banks: month-end bank balances against the cashflow. What-ifs: rate_change, income_late_months (never saved).',
+    input_schema: { type: 'object', properties: {
+      view:       { type: 'string', description: 'summary (default), month, lines, po or banks.' },
+      month:      { type: 'string', description: 'For view=month: e.g. Dec, December 2026 or 2026-12. Default this month.' },
+      from_month: { type: 'string', description: 'First month to show (e.g. Jan 27 or 2027-01). Default last month.' },
+      to_month:   { type: 'string', description: 'Last month to show. Default 13 months after the first.' },
+      section:    { type: 'string', description: 'Section name or part of it (e.g. Operational, Manufacturing, Contract Income), or income / expense.' },
+      contract:   { type: 'string', description: 'Contract name or part of it (manufacturing blocks), e.g. Indo.' },
+      search:     { type: 'string', description: 'Text in a line name, block name, PO number or note (e.g. a supplier or POA31127).' },
+      only_open:  { type: 'boolean', description: 'view=po: leave out POs that are fully scheduled.' },
+      rate_change: { type: 'number', description: 'What-if: Rand per US$ moves by this much on every OPEN month (+ = weaker Rand). -8 to 8.' },
+      income_late_months: { type: 'integer', description: 'What-if: contract income arrives this many months late (0-12). All contracts, unless income_late_for is given.' },
+      income_late_for: { type: 'string', description: 'What-if: only the income of this contract is late — text in the contract income line name (e.g. Indo, Colombia). Use with income_late_months.' },
+      show_all:   { type: 'boolean', description: 'All months / up to 200 lines instead of the default window.' }
     }}
   }
 ];
@@ -2970,6 +3060,333 @@ async function query_data(args) {
   }
 }
 
+// ── 27-11-2026: get_cashflow — Finance's Cashflow (MANAGEMENT → Cashflow) ───
+// Reads the eight cf_ tables the Matrix Cashflow screen (frm_cashflow.py)
+// works on, and does the SAME sums as that screen (class Model: summary,
+// kpis, po_position, bank_total_usd — ported line for line), so the bot and
+// the screen always give the same figures. Read-only.
+//   ACTUAL    = a figure in a CLOSED month      FORECAST = an open month
+//   COMMITTED = the PO Amount on a PO line      BUDGET   = a Budget line
+//   US$ is the base: a Rand figure is divided by that month's rate.
+const CF_MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const cfLabel = k => `${CF_MON[parseInt(String(k).slice(5, 7), 10) - 1]} ${String(k).slice(2, 4)}`;
+const cfR = v => Math.round(num(v));
+const CF_TABLES = [['cf_settings', 'key'], ['cf_months', 'month'], ['cf_sections', 'id'], ['cf_groups', 'id'],
+  ['cf_lines', 'id'], ['cf_entries', 'id'], ['cf_bank_accounts', 'id'], ['cf_bank_balances', 'id']];
+
+async function cfLoad() {
+  const res = await Promise.all(CF_TABLES.map(([t, o]) => fetchAll(t, '*', { order: o, maxRows: 100000 })));
+  const d = {};
+  for (let i = 0; i < CF_TABLES.length; i++) {
+    if (res[i].error) return { error: res[i].error };
+    d[CF_TABLES[i][0]] = res[i].data || [];
+  }
+  const bySort = (a, b) => (num(a.sort_order) - num(b.sort_order)) || (num(a.id) - num(b.id));
+  const m = {};
+  m.months = d.cf_months.slice().sort((a, b) => String(a.month).localeCompare(String(b.month)));
+  m.mkeys = m.months.map(r => String(r.month).slice(0, 10));
+  m.rate = {}; m.closed = {};
+  for (const r of m.months) { const k = String(r.month).slice(0, 10); m.rate[k] = Number(r.usd_zar); m.closed[k] = !!r.closed; }
+  m.sections = d.cf_sections.slice().sort(bySort);
+  m.groups = d.cf_groups.slice().sort(bySort);
+  m.lines = d.cf_lines.slice().sort(bySort);
+  m.groupById = new Map(m.groups.map(g => [g.id, g]));
+  m.sectionById = new Map(m.sections.map(s => [s.id, s]));
+  m.entries = new Map();
+  for (const e of d.cf_entries) m.entries.set(`${e.line_id}|${String(e.month).slice(0, 10)}`, Number(e.amount));
+  m.accounts = d.cf_bank_accounts.slice().sort(bySort);
+  m.balances = new Map(d.cf_bank_balances.map(b => [`${b.account_id}|${String(b.month).slice(0, 10)}`, Number(b.balance)]));
+  m.settings = {};
+  for (const s of d.cf_settings) m.settings[s.key] = s.value;
+  return m;
+}
+// the sums of frm_cashflow.Model
+const cfConv = (amount, cur, to, rate) => cur === to ? amount : (to === 'USD' ? amount / rate : amount * rate);
+function cfRates(m, delta) {
+  const o = {};
+  for (const k of m.mkeys) o[k] = m.closed[k] ? m.rate[k] : Math.max(0.01, m.rate[k] + (delta || 0));
+  return o;
+}
+function cfLineSeries(m, line, to, rates) {
+  rates = rates || m.rate;
+  const cur = line.currency || 'ZAR';
+  return m.mkeys.map(k => { const v = m.entries.get(`${line.id}|${k}`) || 0; return (to && v) ? cfConv(v, cur, to, rates[k]) : v; });
+}
+const cfGroupsOf = (m, s, contract = '*') => m.groups.filter(g => g.section_id === s.id && (contract === '*' || (g.contract || '') === (contract || '')));
+const cfLinesOf = (m, g) => m.lines.filter(l => l.group_id === g.id);
+function cfGroupSeries(m, g, to, rates) {
+  const tot = m.mkeys.map(() => 0);
+  for (const l of cfLinesOf(m, g)) cfLineSeries(m, l, to, rates).forEach((v, i) => { tot[i] += v; });
+  return tot;
+}
+function cfSectionSeries(m, s, to, rates, contract = '*') {
+  const tot = m.mkeys.map(() => 0);
+  for (const g of cfGroupsOf(m, s, contract)) cfGroupSeries(m, g, to, rates).forEach((v, i) => { tot[i] += v; });
+  return tot;
+}
+function cfContractsOf(m, s) {
+  const out = [];
+  for (const g of cfGroupsOf(m, s)) { const c = g.contract || ''; if (!out.includes(c)) out.push(c); }
+  return out;
+}
+function cfOpeningUsd(m, rates) {
+  let v = Number(m.settings.opening_cash || 0); if (isNaN(v)) v = 0;
+  if ((m.settings.opening_currency || 'USD') === 'ZAR' && m.mkeys.length) v = v / rates[m.mkeys[0]];
+  return v;
+}
+function cfSummary(m, delta = 0, delay = 0, lateFor = '') {
+  const n = m.mkeys.length, rates = cfRates(m, delta);
+  const secs = [], income = m.mkeys.map(() => 0), expense = m.mkeys.map(() => 0);
+  let pushedOut = 0;
+  const lateLines = [];
+  const lf = String(lateFor || '').trim().toLowerCase();
+  for (const s of m.sections) {
+    let ser = cfSectionSeries(m, s, 'USD', rates);
+    if (s.code === 'CONTRACT_INCOME' && delay > 0 && lf) {
+      // only the income lines of ONE contract arrive late (line, block or contract name holds the text)
+      ser = m.mkeys.map(() => 0);
+      for (const g of cfGroupsOf(m, s)) for (const l of cfLinesOf(m, g)) {
+        let one = cfLineSeries(m, l, 'USD', rates);
+        if ([l.name, g.name, g.contract].some(x => String(x || '').toLowerCase().includes(lf))) {
+          lateLines.push(l.name);
+          pushedOut += one.slice(Math.max(0, n - delay)).reduce((a, b) => a + b, 0);
+          one = Array(Math.min(delay, n)).fill(0).concat(one.slice(0, Math.max(0, n - delay)));
+        }
+        one.forEach((v, i) => { ser[i] += v; });
+      }
+    } else if (s.code === 'CONTRACT_INCOME' && delay > 0) {
+      pushedOut = ser.slice(Math.max(0, n - delay)).reduce((a, b) => a + b, 0);
+      ser = Array(Math.min(delay, n)).fill(0).concat(ser.slice(0, Math.max(0, n - delay)));
+    }
+    const inc = s.in_summary === undefined || s.in_summary === null ? true : !!s.in_summary;
+    secs.push({ section: s, usd: ser, included: inc });
+    if (inc) { const tgt = s.kind === 'income' ? income : expense; ser.forEach((v, i) => { tgt[i] += v; }); }
+  }
+  const opening = [], closing = [], net = [];
+  let bal = cfOpeningUsd(m, rates);
+  for (let i = 0; i < n; i++) { opening.push(bal); net.push(income[i] - expense[i]); bal = bal + income[i] - expense[i]; closing.push(bal); }
+  const mfg = m.sections.find(s => s.code === 'MANUFACTURING');
+  const contracts = mfg ? cfContractsOf(m, mfg).map(c => [c || '(no contract)', cfSectionSeries(m, mfg, 'USD', rates, c)]) : [];
+  return { rates: m.mkeys.map(k => rates[k]), opening, income, expense, net, closing, sections: secs, contracts, pushedOut, lateLines };
+}
+function cfNowIndex(mkeys) {
+  const t = new Date().toLocaleDateString('en-CA', { timeZone: 'Africa/Johannesburg' });
+  const key = t.slice(0, 7) + '-01';
+  if (!mkeys.length || key <= mkeys[0]) return 0;
+  if (key >= mkeys[mkeys.length - 1]) return mkeys.length - 1;
+  const i = mkeys.indexOf(key);
+  return i < 0 ? 0 : i;
+}
+function cfBankUsd(m, k) {
+  let got = false, tot = 0;
+  for (const a of m.accounts) {
+    if (a.is_facility) continue;
+    const v = m.balances.get(`${a.id}|${k}`);
+    if (v !== undefined) { got = true; tot += cfConv(v, a.currency || 'ZAR', 'USD', m.rate[k]); }
+  }
+  return got ? tot : null;
+}
+function cfPo(m, line) {
+  const scheduled = m.mkeys.reduce((s, k) => s + (m.entries.get(`${line.id}|${k}`) || 0), 0);
+  if (line.po_amount === null || line.po_amount === undefined || line.line_type === 'budget') return { amount: null, scheduled, unscheduled: null };
+  return { amount: Number(line.po_amount), scheduled, unscheduled: Number(line.po_amount) - scheduled };
+}
+function cfFindMonth(arg, mkeys, nowI) {
+  const t = String(arg || '').trim().toLowerCase();
+  if (!t) return -1;
+  const iso = t.match(/^(\d{4})-(\d{1,2})/);
+  if (iso) return mkeys.indexOf(`${iso[1]}-${iso[2].padStart(2, '0')}-01`);
+  const mi = CF_MON.findIndex(x => t.includes(x.toLowerCase()));
+  if (mi < 0) return -1;
+  const y = t.match(/(20\d{2}|\b\d{2}\b)/);
+  const fits = mkeys.map((k, i) => ({ k, i })).filter(x => parseInt(x.k.slice(5, 7), 10) === mi + 1
+    && (!y || x.k.slice(0, 4).endsWith(y[1].slice(-2))));
+  if (!fits.length) return -1;
+  const ahead = fits.find(x => x.i >= nowI);
+  return (ahead || fits[fits.length - 1]).i;
+}
+
+async function get_cashflow(args) {
+  const a = args || {};
+  const m = await cached('cf_model', 30000, cfLoad);
+  if (m.error) return { error: `Could not read the cashflow: ${m.error}` };
+  if (!m.mkeys.length) return { error: 'The Cashflow tables are empty — no months have been set up yet.' };
+  const view = String(a.view || 'summary').toLowerCase();
+  const delta = Math.max(-8, Math.min(8, Number(a.rate_change) || 0));
+  const delay = Math.max(0, Math.min(12, parseInt(a.income_late_months, 10) || 0));
+  const whatif = !!(delta || delay);
+  const lateFor = delay ? String(a.income_late_for || '').trim() : '';
+  const S = cfSummary(m, delta, delay, lateFor);
+  if (lateFor && !S.lateLines.length) {
+    const inc = m.sections.find(s => s.code === 'CONTRACT_INCOME');
+    return { error: `No contract income line fits "${lateFor}".`,
+      contract_income_lines: inc ? cfGroupsOf(m, inc).flatMap(g => cfLinesOf(m, g).map(l => l.name)) : [] };
+  }
+  const real = whatif ? cfSummary(m, 0, 0) : S;
+  const n = m.mkeys.length, now = cfNowIndex(m.mkeys);
+  const showAll = a.show_all === true;
+  let i0 = cfFindMonth(a.from_month, m.mkeys, now), i1 = cfFindMonth(a.to_month, m.mkeys, now);
+  if (i0 < 0) i0 = showAll ? 0 : Math.max(0, now - 1);
+  if (i1 < 0) i1 = showAll ? n - 1 : Math.min(n - 1, i0 + 13);
+  if (i1 < i0) i1 = i0;
+  const idx = []; for (let i = i0; i <= i1; i++) idx.push(i);
+  const status = i => m.closed[m.mkeys[i]] ? 'ACTUAL' : 'FORECAST';
+  const zar = (usd, i) => usd * S.rates[i];
+  const base = {
+    cashflow_runs: `${cfLabel(m.mkeys[0])} to ${cfLabel(m.mkeys[n - 1])}`, this_month: cfLabel(m.mkeys[now]),
+    months_closed_actual: m.mkeys.filter(k => m.closed[k]).length, months_total: n,
+    basis: 'Finance\'s cashflow as captured on the Matrix Cashflow screen (same sums as that screen). A CLOSED month is ACTUAL; an open month '
+      + 'is FORECAST; a PO Amount is COMMITTED; a Budget line is an ESTIMATE with no PO yet. US$ is the base — Rand figures are converted at '
+      + 'that month\'s rate. It shows only what Finance has typed in.',
+  };
+  if (whatif) base.what_if = `WHAT-IF, nothing is saved: ${delta ? `Rand ${delta > 0 ? 'weaker' : 'stronger'} by R${Math.abs(delta).toFixed(2)} per US$ on every open month` : ''}`
+    + `${delta && delay ? '; ' : ''}${delay ? `${lateFor ? 'the income of ' + [...new Set(S.lateLines)].join(', ') : 'ALL contract income'} arrives ${delay} month(s) late` + (S.pushedOut ? ` (US$ ${cfR(S.pushedOut)} falls outside the cashflow)` : '') : ''}`;
+
+  const kp = s => {
+    const ahead = s.closing.slice(now);
+    const low = Math.min(...ahead), lowI = now + ahead.indexOf(low);
+    let firstNeg = -1; for (let j = now; j < n; j++) if (s.closing[j] < 0) { firstNeg = j; break; }
+    const sum = (arr, f, t) => arr.slice(f, t).reduce((x, y) => x + y, 0);
+    return {
+      cash_on_hand_start_of_this_month: { usd: cfR(s.opening[now]), zar: cfR(s.opening[now] * s.rates[now]) },
+      lowest_point_ahead: { month: cfLabel(m.mkeys[lowI]), usd: cfR(low), zar: cfR(low * s.rates[lowI]) },
+      first_shortfall: firstNeg < 0 ? `none up to ${cfLabel(m.mkeys[n - 1])}` : `${cfLabel(m.mkeys[firstNeg])} (${firstNeg === now ? 'this month' : 'in ' + (firstNeg - now) + ' month(s)'})`,
+      next_3_months_net_usd: cfR(sum(s.net, now, now + 3)),
+      income_from_now_usd: cfR(sum(s.income, now, n)), expenses_from_now_usd: cfR(sum(s.expense, now, n)),
+      cash_at_end_of_cashflow: { month: cfLabel(m.mkeys[n - 1]), usd: cfR(s.closing[n - 1]) },
+      rate_this_month: { rand_per_usd: s.rates[now], is: delta && !m.closed[m.mkeys[now]] ? 'what-if' : (m.closed[m.mkeys[now]] ? 'actual' : 'forecast') }
+    };
+  };
+
+  // ── banks: month-end balances against the cashflow ──
+  if (view === 'banks') {
+    const rows = idx.map(i => {
+      const k = m.mkeys[i], bank = cfBankUsd(m, k);
+      const o = { month: cfLabel(k), status: status(i), rate: m.rate[k], cashflow_closing_usd: cfR(real.closing[i]),
+        cash_in_bank_usd: bank === null ? 'not captured' : cfR(bank), difference_bank_minus_cashflow_usd: bank === null ? null : cfR(bank - real.closing[i]) };
+      for (const acc of m.accounts) { const v = m.balances.get(`${acc.id}|${k}`); if (v !== undefined) o[`${acc.name} (${acc.currency || 'ZAR'}${acc.is_facility ? ', facility — not cash' : ''})`] = cfR(v); }
+      return o;
+    });
+    return capPayload({ ...base, accounts: m.accounts.map(x => ({ account: x.name, currency: x.currency || 'ZAR', facility_not_cash: !!x.is_facility })),
+      months: rows, note: 'A facility is not counted as cash. "not captured" = no bank balance typed in for that month.' }, 'months');
+  }
+
+  // ── lines: filtered detail (section / contract / block / search) ──
+  const secQ = String(a.section || '').trim().toLowerCase(), conQ = String(a.contract || '').trim().toLowerCase(),
+        txtQ = String(a.search || '').trim().toLowerCase();
+  // a section named exactly wins ("Manufacturing" is not also "General Manufacturing Exp")
+  const secExact = m.sections.filter(s => String(s.name || '').toLowerCase() === secQ || String(s.code || '').toLowerCase() === secQ.replace(/\s+/g, '_'));
+  const secHit = s => secExact.length ? secExact.includes(s)
+    : (String(s.name || '').toLowerCase().includes(secQ) || String(s.code || '').toLowerCase().includes(secQ.replace(/\s+/g, '_')) || String(s.kind || '') === secQ);
+  const lineInfo = l => { const g = m.groupById.get(l.group_id) || {}; const s = m.sectionById.get(g.section_id) || {}; return { g, s }; };
+  const lineOk = l => {
+    const { g, s } = lineInfo(l);
+    if (secQ && !secHit(s)) return false;
+    if (conQ && !String(g.contract || '').toLowerCase().includes(conQ)) return false;
+    if (txtQ && !(String(l.name || '').toLowerCase().includes(txtQ) || String(l.po_number || '').toLowerCase().includes(txtQ)
+      || String(g.name || '').toLowerCase().includes(txtQ) || String(l.notes || '').toLowerCase().includes(txtQ))) return false;
+    return true;
+  };
+  const kindOf = l => l.line_type === 'budget' ? 'BUDGET (estimate, no PO yet)' : (l.po_amount !== null && l.po_amount !== undefined ? 'PO (committed)' : 'line');
+  const cap = showAll ? 200 : 40;
+
+  if (view === 'month') {
+    const mi = cfFindMonth(a.month, m.mkeys, now); const i = mi < 0 ? now : mi; const k = m.mkeys[i];
+    const rows = [];
+    for (const l of m.lines) {
+      if (!lineOk(l)) continue;
+      const v = m.entries.get(`${l.id}|${k}`); if (!v) continue;
+      const { g, s } = lineInfo(l); const cur = l.currency || 'ZAR';
+      rows.push({ kind: s.kind, section: s.name, counted_in_cashflow: s.in_summary !== false, contract: g.contract || null, block: g.name, line: l.name,
+        po_number: l.po_number || null, type: kindOf(l), currency: cur, amount: cfR(v), usd: cfR(cfConv(v, cur, 'USD', S.rates[i])) });
+    }
+    rows.sort((x, y) => Math.abs(y.usd) - Math.abs(x.usd));
+    return capPayload({ ...base, month: cfLabel(k), status: status(i), rate: S.rates[i],
+      opening_usd: cfR(S.opening[i]), income_usd: cfR(S.income[i]), expenses_usd: cfR(S.expense[i]), net_usd: cfR(S.net[i]),
+      closing_usd: cfR(S.closing[i]), closing_zar: cfR(zar(S.closing[i], i)),
+      by_section: S.sections.map(x => ({ section: x.section.name, kind: x.section.kind, counted: x.included, usd: cfR(x.usd[i]) })).filter(x => x.usd),
+      lines_total: rows.length, shown: Math.min(rows.length, cap), lines: rows.slice(0, cap),
+      note: 'Largest first. Sections marked VAT-inclusive hold figures incl. 15% VAT.' }, 'lines');
+  }
+
+  if (view === 'po') {
+    const rows = [];
+    const tot = {};
+    for (const l of m.lines) {
+      if (!lineOk(l)) continue;
+      const p = cfPo(m, l); if (p.amount === null) continue;
+      const { g, s } = lineInfo(l); const cur = l.currency || 'ZAR';
+      const st = Math.abs(p.unscheduled) < 0.5 ? 'fully scheduled' : (p.unscheduled < 0 ? 'scheduled MORE than the PO' : 'not fully scheduled');
+      tot[cur] = tot[cur] || { po_amount_committed: 0, scheduled: 0, still_to_schedule: 0, over_scheduled: 0, lines: 0 };
+      tot[cur].po_amount_committed += p.amount; tot[cur].scheduled += p.scheduled; tot[cur].lines++;
+      if (p.unscheduled > 0.5) tot[cur].still_to_schedule += p.unscheduled; else if (p.unscheduled < -0.5) tot[cur].over_scheduled += -p.unscheduled;
+      if (a.only_open === true && st === 'fully scheduled') continue;
+      rows.push({ section: s.name, contract: g.contract || null, block: g.name, line: l.name, po_number: l.po_number || null, currency: cur,
+        po_amount_committed: cfR(p.amount), scheduled: cfR(p.scheduled), still_to_schedule: cfR(p.unscheduled), status: st,
+        vat: s.vat_inclusive ? 'incl. VAT' : undefined });
+    }
+    for (const c of Object.keys(tot)) for (const k of Object.keys(tot[c])) tot[c][k] = cfR(tot[c][k]);
+    rows.sort((x, y) => Math.abs(y.still_to_schedule) - Math.abs(x.still_to_schedule));
+    return capPayload({ ...base, totals_by_currency: tot, lines_total: rows.length, shown: Math.min(rows.length, cap), lines: rows.slice(0, cap),
+      note: 'PO Amount = COMMITTED. Scheduled = what has been placed in months on the cashflow (all months). Still to schedule = PO amount less scheduled; '
+        + 'negative = more is scheduled than the PO. Each currency on its own — not added together. These are the PO amounts Finance typed on the cashflow, not Matrix PO records.' }, 'lines');
+  }
+
+  if (view === 'lines' || secQ || conQ || txtQ) {
+    const rows = [], blocks = new Map();
+    for (const l of m.lines) {
+      if (!lineOk(l)) continue;
+      const { g, s } = lineInfo(l); const cur = l.currency || 'ZAR';
+      const ser = cfLineSeries(m, l), usd = cfLineSeries(m, l, 'USD', cfRates(m, delta));
+      const p = cfPo(m, l);
+      const months = {}; let win = 0, winUsd = 0;
+      for (const i of idx) if (ser[i]) { months[`${cfLabel(m.mkeys[i])}${m.closed[m.mkeys[i]] ? ' (actual)' : ''}`] = cfR(ser[i]); win += ser[i]; winUsd += usd[i]; }
+      const bk = `${s.name} › ${g.contract ? g.contract + ' › ' : ''}${g.name}`;
+      const b = blocks.get(bk) || { block: bk, kind: s.kind, usd_in_period: 0, lines: 0 }; b.usd_in_period += winUsd; b.lines++; blocks.set(bk, b);
+      if (!win && !showAll && p.amount === null) continue;
+      const o = { section: s.name, contract: g.contract || null, block: g.name, line: l.name, type: kindOf(l), currency: cur,
+        total_in_period: cfR(win), usd_in_period: cfR(winUsd), months };
+      if (l.po_number) o.po_number = l.po_number;
+      if (p.amount !== null) { o.po_amount_committed = cfR(p.amount); o.still_to_schedule = cfR(p.unscheduled); }
+      else if (l.po_amount !== null && l.po_amount !== undefined) o.budget_amount = cfR(l.po_amount);
+      if (l.notes) o.note = trimCell(l.notes);
+      rows.push(o);
+    }
+    if (!blocks.size) return { ...base, error: 'No cashflow line fits that section / contract / search.',
+      sections: m.sections.map(s => s.name), contracts: [...new Set(m.groups.map(g => g.contract).filter(Boolean))] };
+    rows.sort((x, y) => Math.abs(y.usd_in_period) - Math.abs(x.usd_in_period));
+    const bl = [...blocks.values()].map(b => ({ ...b, usd_in_period: cfR(b.usd_in_period) })).sort((x, y) => Math.abs(y.usd_in_period) - Math.abs(x.usd_in_period));
+    return capPayload({ ...base, period: `${cfLabel(m.mkeys[i0])} to ${cfLabel(m.mkeys[i1])}`,
+      total_usd_in_period: cfR(bl.reduce((s, b) => s + b.usd_in_period, 0)), blocks: bl.slice(0, 40),
+      lines_total: rows.length, shown: Math.min(rows.length, cap), lines: rows.slice(0, cap),
+      note: 'Line figures are in the line\'s own currency; usd_in_period is converted at each month\'s rate. Largest first.' }, 'lines');
+  }
+
+  // ── summary (default) ──
+  const months = idx.map(i => ({ month: cfLabel(m.mkeys[i]), status: status(i), rate: S.rates[i], opening_usd: cfR(S.opening[i]),
+    income_usd: cfR(S.income[i]), expenses_usd: cfR(S.expense[i]), net_usd: cfR(S.net[i]),
+    closing_usd: cfR(S.closing[i]), closing_zar: cfR(zar(S.closing[i], i)), shortfall: S.closing[i] < 0 || undefined }));
+  const sumIdx = arr => cfR(idx.reduce((s, i) => s + arr[i], 0));
+  const out = { ...base, period: `${cfLabel(m.mkeys[i0])} to ${cfLabel(m.mkeys[i1])}`,
+    opening_cash_of_the_cashflow_usd: cfR(cfOpeningUsd(m, cfRates(m, delta))),
+    key_figures: kp(S) };
+  if (whatif) {
+    out.key_figures_without_the_what_if = kp(real);
+    // what the what-if does to the cash at the end of each month shown
+    out.effect_on_closing_cash_usd = idx.map(i => ({ month: cfLabel(m.mkeys[i]), real: cfR(real.closing[i]), what_if: cfR(S.closing[i]),
+      change: cfR(S.closing[i] - real.closing[i]) })).filter(x => x.change);
+  }
+  out.sections_in_period = S.sections.map(x => ({ section: x.section.name, kind: x.section.kind,
+    counted_in_cashflow: x.included, usd: sumIdx(x.usd), vat: x.section.vat_inclusive ? 'figures incl. VAT' : undefined })).filter(x => x.usd);
+  if (S.contracts.length) out.manufacturing_by_contract_in_period_usd = S.contracts.map(([c, ser]) => ({ contract: c, usd: sumIdx(ser) })).filter(x => x.usd);
+  const lastBank = [...m.mkeys.keys()].reverse().find(i => cfBankUsd(m, m.mkeys[i]) !== null);
+  if (lastBank !== undefined && !whatif) { const b = cfBankUsd(m, m.mkeys[lastBank]);
+    out.bank_check = { month: cfLabel(m.mkeys[lastBank]), cash_in_bank_usd: cfR(b), cashflow_closing_usd: cfR(real.closing[lastBank]), difference_usd: cfR(b - real.closing[lastBank]) }; }
+  else if (!whatif) out.bank_check = 'No month-end bank balance has been captured yet — the cashflow has not been checked against the bank.';
+  out.months = months;
+  return capPayload(out, 'months');
+}
+
 // ── 16-11-2026: get_build_progress — Production Progress for ANY project ────
 // RLL, XRGL40 and GRN40. A port of the Matrix Production Progress screen
 // (frm_production_progress.py, LIVE copy of 5 Nov 2026) and of the same
@@ -3631,6 +4048,7 @@ const TOOL_SOURCES = {
   get_bluecard_answers:          ['weapon_builds', 'weapon_fat_results', 'weapon_pdi_results'],
   get_build_progress:            ['v_build_progress', 'build_dependencies', 'build_roots', 'stock_items', 'projects'],
   get_production_plan:           ['production_plan_activities', 'production_plan_meta'],
+  get_cashflow:                  ['cf_months', 'cf_sections', 'cf_groups', 'cf_lines', 'cf_entries', 'cf_bank_accounts', 'cf_bank_balances', 'cf_settings'],
 };
 const SOURCE_LABELS = {
   v_rll_build_readiness: 'RLL Build Readiness', v_grn40_build_readiness: 'GRN40 Build Readiness',
@@ -3644,12 +4062,46 @@ const SOURCE_LABELS = {
   production_snapshots: 'daily production snapshots', annealing_batches: 'annealing batches',
   weapon_builds: 'Blue Card build cards', weapon_fat_results: 'Blue Card FAT', weapon_pdi_results: 'Blue Card PDI',
   v_build_progress: 'Production Progress', build_roots: 'top assemblies',
-  production_plan_activities: 'Production Plan', production_plan_meta: 'Production Plan end dates'
+  production_plan_activities: 'Production Plan', production_plan_meta: 'Production Plan end dates',
+  cf_months: 'Cashflow', cf_sections: 'Cashflow', cf_groups: 'Cashflow', cf_lines: 'Cashflow', cf_entries: 'Cashflow',
+  cf_bank_accounts: 'Cashflow bank balances', cf_bank_balances: 'Cashflow bank balances', cf_settings: 'Cashflow'
 };
 const saClock = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Johannesburg', day: '2-digit',
   month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).replace(',', '');
 
-async function runTool(name, input) {
+// ── 27-11-2026: financial questions limited to named people ────────────────
+// Cashflow and company financials only. PO information and unit cost are open.
+const FINANCE_TOOLS = new Set(['get_cashflow', 'get_project_financial_summary']);
+const FINANCE_SOURCES = new Set(['contracts', 'project_deposits', 'contract_opex', 'project_fund_transfers']);
+const FINANCE_USERS = String(process.env.FINANCE_USERS || 'siva,fritz,gerhard').toLowerCase().split(',').map(x => x.trim()).filter(Boolean);
+const FINANCE_PIN = String(process.env.FINANCE_PIN || '').trim();
+function pinMatches(given) {
+  const a = Buffer.from(String(given || '').trim()), b = Buffer.from(FINANCE_PIN);
+  if (!FINANCE_PIN || a.length !== b.length) return false;
+  return require('crypto').timingSafeEqual(a, b);
+}
+// -> { ok } or { ok:false, say } — the same words whether the name or the PIN is wrong
+function financeAccess(who, pin) {
+  if (!FINANCE_PIN) return { ok: false, say: 'The cashflow is closed: no Finance PIN has been set up for the bot yet. Gerhard can set it up.' };
+  const words = String(who || '').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const named = words.some(w => FINANCE_USERS.includes(w));
+  if (!String(pin || '').trim()) return { ok: false, say: 'Cashflow and company financial information is limited to authorised users. '
+    + 'If you are authorised, click "🔒 Finance" at the top of this page and enter the Finance PIN, then ask again.' };
+  if (!named || !pinMatches(pin)) return { ok: false, say: 'Cashflow and company financial information is limited to authorised users. '
+    + 'The name and Finance PIN on this page were not accepted. Gerhard can arrange access.' };
+  return { ok: true };
+}
+function isFinanceCall(name, input) {
+  if (FINANCE_TOOLS.has(name)) return true;
+  return (name === 'query_data' || name === 'list_data_sources') && !!input && FINANCE_SOURCES.has(String(input.source || ''));
+}
+
+async function runTool(name, input, who, admin, pin) {
+  if (!admin && isFinanceCall(name, input)) {
+    const acc = financeAccess(who, pin);
+    if (!acc.ok) return { restricted: true, say: acc.say, error: 'Restricted — nothing was read.',
+      _meta: { tool: name, data_read_at: saClock() + ' SAST', sources: [], tables: [] } };
+  }
   const out = await runToolCore(name, input || {});
   const tables = (name === 'query_data' || name === 'list_data_sources')
     ? [input && input.source].filter(Boolean) : (TOOL_SOURCES[name] || []);
@@ -3689,6 +4141,7 @@ async function runToolCore(name, input) {
     if (name === 'get_bluecard_answers')          return await get_bluecard_answers(input);
     if (name === 'get_build_progress')            return await get_build_progress(input.project, input.show_all === true);
     if (name === 'get_production_plan')           return await get_production_plan(input.project, input.show_all === true);
+    if (name === 'get_cashflow')                  return await get_cashflow(input);
     return { error: `Unknown tool: ${name}` };
   } catch (err) {
     return { error: `Tool ${name} failed: ${err.message}` };
@@ -3708,7 +4161,7 @@ async function runToolCore(name, input) {
 
 const LIMIT_TEXT = ms => ms >= 60000 ? `${Math.round(ms / 60000)} minutes` : `${Math.round(ms / 1000) + 4} seconds`;
 
-async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 'chat' }) {
+async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 'chat', financePin = null }) {
   const started = Date.now();
   const elapsed = () => Date.now() - started;
   const textResponse = text => ({ stop_reason: 'end_turn', content: [{ type: 'text', text }] });
@@ -3769,7 +4222,7 @@ async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 
         const calls = data.content.filter(b => b.type === 'tool_use');
         const results = await Promise.all(calls.map(async block => {
           const t1 = Date.now();
-          const r = await runTool(block.name, block.input);
+          const r = await runTool(block.name, block.input, who, false, financePin);
           const out = JSON.stringify(r);
           toolsUsed.push({ tool: block.name, input: block.input, ms: Date.now() - t1, error: (r && r.error) || undefined });
           console.log(`[${tag}] tool ${block.name}: ${Date.now() - t1}ms, ${out.length} chars`);
@@ -3817,6 +4270,14 @@ exports.handler = async function (event) {
     return json(data[0]);
   }
 
+  // 27-11-2026: the chat page asks whether this name + Finance PIN are accepted.
+  // A wrong try waits a little, to slow down guessing. Nothing is logged.
+  if (body.mode === 'finance_check') {
+    const acc = financeAccess(body.user, body.finance_pin);
+    if (!acc.ok) await new Promise(r => setTimeout(r, 1500));
+    return json({ ok: acc.ok, say: acc.ok ? undefined : acc.say });
+  }
+
   // ── Admin modes (Step 3 tests, Step 4 snapshot) — need the BOT_ADMIN_SECRET
   if (body.mode === 'snapshot' || body.mode === 'tool') {
     const hdr = event.headers || {};
@@ -3830,11 +4291,12 @@ exports.handler = async function (event) {
     }
     if (!body.tool || !TOOL_SOURCES[body.tool] && !['query_data', 'list_data_sources'].includes(body.tool))
       return json({ error: `Unknown tool "${body.tool}"` });
-    return json({ mode: 'tool', tool: body.tool, result: await runTool(body.tool, body.input || {}), ms: elapsed() });
+    return json({ mode: 'tool', tool: body.tool, result: await runTool(body.tool, body.input || {}, null, true), ms: elapsed() });
   }
 
   // ── Direct answer within Netlify's 30 s (fallback path) ──
-  const { response, outcome } = await runConversation({ messages: body.messages, user: body.user, budgetMs: 26000, tag: 'chat' });
+  const { response, outcome } = await runConversation({ messages: body.messages, user: body.user, budgetMs: 26000, tag: 'chat',
+    financePin: body.finance_pin || null });
   return json(response, outcome === 'error' ? 500 : 200);
 };
 
