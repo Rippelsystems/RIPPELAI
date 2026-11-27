@@ -15,6 +15,10 @@
 // Retry guard: Netlify re-runs a background function that throws. A job that
 // is already finished is never answered twice; a job that is still marked
 // running from an earlier attempt is closed with an error instead of re-run.
+//
+// 27-11-2026: the Finance PIN entered on the chat page (body.finance_pin) is
+// handed to runConversation, which uses it only to decide whether the
+// cashflow may be read. It is never written to bot_jobs or to any log.
 // ============================================================
 
 const { runConversation, isUuid, supabase } = require('./chat');
@@ -52,7 +56,8 @@ exports.handler = async function (event) {
     if (insErr) { console.log(`[chat-bg] bot_jobs insert failed: ${insErr.message}`); return; }
 
     const { response, outcome } = await runConversation({ messages: body.messages, user,
-      budgetMs: BG_BUDGET_MS, maxRounds: BG_MAX_ROUNDS, tag: 'chat-bg' });
+      budgetMs: BG_BUDGET_MS, maxRounds: BG_MAX_ROUNDS, tag: 'chat-bg',
+      financePin: body.finance_pin || null });
 
     const upd = outcome === 'error'
       ? { status: 'error', error: String(response.error || 'error').slice(0, 2000), outcome }
