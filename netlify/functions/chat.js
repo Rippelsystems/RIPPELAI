@@ -83,6 +83,27 @@
 //   * Rule: never say something is not in Matrix before find_data was tried
 //     and the name was searched with wildcards (Kalgard / Kal-Gard).
 //   Nothing else changed.
+// 11-12-2026 (b) (Gerhard: asked for the 1000 GRN40 sights, the bot put the
+//   all-products paint used under a GRN40 heading and gave no breakdown):
+//   get_paint_costing now gives the SHOULD lines per product exactly as tab 6
+//   shows them, and states that paint USED is not recorded per product; the
+//   rules tell the bot to answer for the product asked and keep the
+//   all-products total apart. Only get_paint_costing and its rules changed.
+// 11-12-2026 (c) (Gerhard): answers must not reach management as final before
+//   he has checked a new topic, and he wants to see every question and answer.
+//   * "Still being verified" line: added BY THE CODE (not by the AI model) to
+//     every answer that used a tool not yet signed off - the paint tool, and
+//     any table read through find_data that is not on the built-in list.
+//     Sign-off needs no new file: Netlify variable BOT_VERIFIED_TOOLS
+//     (comma list: get_paint_costing, find_data, any_table).
+//   * Review e-mail: after every question the bot mails who asked, the
+//     question, the answer, the tools read and the outcome to
+//     BOT_REVIEW_EMAIL, through Resend (RESEND_API_KEY, the same service the
+//     Matrix report e-mails use). Either variable not set = no mail; the bot
+//     works as before. The Finance PIN is never in the mail.
+//   * bot_question_log is written exactly as before (it has logged every
+//     question and answer since October); the answer in it now includes the
+//     "still being verified" line when one was shown.
 //   get_cashflow what-if: income_late_for delays the income of ONE contract.
 // ============================================================
 
@@ -91,6 +112,10 @@ const { createClient } = require('@supabase/supabase-js');
 const ANTHROPIC_API_KEY = process.env.ANTHROPIC_API_KEY;
 const SUPABASE_URL      = process.env.SUPABASE_URL;
 const SUPABASE_ANON_KEY = process.env.SUPABASE_ANON_KEY;
+const RESEND_API_KEY    = process.env.RESEND_API_KEY || '';      // review e-mail per question (optional)
+const BOT_REVIEW_EMAIL  = (process.env.BOT_REVIEW_EMAIL || '').split(',').map(x => x.trim()).filter(x => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(x));
+const BOT_REVIEW_FROM   = process.env.BOT_REVIEW_FROM || 'Rippel Effect Reports <reports@rippeleffect.co.za>';
+const BOT_VERIFIED_TOOLS = new Set((process.env.BOT_VERIFIED_TOOLS || '').split(',').map(x => x.trim()).filter(Boolean));
 const BOT_ADMIN_SECRET  = process.env.BOT_ADMIN_SECRET || '';   // Admin modes: snapshot + tool tests
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
@@ -448,10 +473,23 @@ PAINT AND CONSUMABLES (GunKote paint, sandblasting sand):
   paint maker's spec coverage (no overspray, extra coats or mixing loss);
   USED is worked out from paint bought less paint left, where paint left and
   units painted were typed in. Give rand excl. VAT and incl. VAT.
+- A question about ONE product ("how much paint for the 1000 GRN40 sights"):
+  answer for THAT product first, from should_by_product: units painted,
+  standard litres per unit, SHOULD litres and rand (excl. and incl. VAT).
+  Then, clearly apart, the factory total: paint used in the period for ALL
+  products together. NEVER put the all-products USED figure in a table or
+  under a heading that names one product, and never work out "n x the
+  standard" for one product from the all-products total. Say in one line
+  that paint actually used is not recorded per product.
+- Always give the SHOULD breakdown per product (one line each for GRN40,
+  XRGL40 and RLL, with its standard status) when you show a usage check —
+  that is how the Matrix screen shows it.
 - When a product's standard is marked INCOMPLETE, say so plainly: SHOULD is
   then too low and the overuse looks bigger than it is. Never present an
   incomplete comparison as final.
 - Never state a cause for the overuse — the data shows how much, not why.
+  The only thing you may say about the size of the gap is which products
+  have no complete standard yet (so their SHOULD is missing from the total).
 
 SOURCE AND TIME ON EVERY ANSWER:
 - Every tool result has _meta with sources (plain names) and data_read_at.
@@ -3151,6 +3189,24 @@ async function get_paint_costing(args) {
       used: { litres: num(c.used_litres), rand_excl_vat: num(c.used_r_excl), rand_incl_vat: num(c.used_r_incl) },
       over_standard: { litres: num(c.over_litres), rand_excl_vat: num(c.over_r_excl), rand_incl_vat: num(c.over_r_incl) },
       used_is_times_the_standard: c.used_times_standard === null || c.used_times_standard === undefined ? null : num(c.used_times_standard) };
+    // 11-12-2026 (b): the SHOULD lines per product, as tab 6 shows them (units x standard
+    // litres per unit, rand at the period's own paint rate = bought R / bought L).
+    const dFrom = String(c.date_from || '').slice(0, 10), dTo = String(c.date_to || '').slice(0, 10);
+    let bl = 0, br = 0;
+    for (const i of inv.data) { const d = String(i.invoice_date || '').slice(0, 10);
+      if (i.consumable_type === 'Paint' && d >= dFrom && d <= dTo) { bl += num(i.qty); br += num(i.total_cost); } }
+    const rate = bl > 0 ? br / bl : num(c.rate_per_litre_excl);
+    o.should_by_product = ['GRN40', 'XRGL40', 'RLL'].map(p => {
+      const s = stdRows.find(x => x.product === p);
+      const units = o.units_painted[p];
+      const per = s ? num(s.litres_per_unit_exact !== undefined && s.litres_per_unit_exact !== null ? s.litres_per_unit_exact : s.litres_per_unit) : 0;
+      const litres = units * per;
+      return { product: p, units_painted: units, standard_litres_per_unit: Math.round(per * 1e5) / 1e5,
+        should_litres: r2(litres), should_rand_excl_vat: r2(litres * rate), should_rand_incl_vat: r2(litres * rate * (1 + VAT_RATE)),
+        standard: !s ? 'NO STANDARD YET — no painted part of this product has a surface area'
+          : s.standard_complete ? 'complete' : `INCOMPLETE — ${num(s.parts_with_area)} of ${num(s.painted_parts)} painted parts have a surface area` };
+    });
+    o.used_by_product = 'NOT RECORDED — Matrix knows the total paint used in the period only (bought less left); it is not measured per product.';
     if (Math.abs(f - 1) > 1e-9) o.scenario = { standard_times: f, litres: r2(num(c.should_litres) * f), rand_excl_vat: r2(num(c.should_r_excl) * f),
       used_against_scenario_litres: r2(num(c.used_litres) - num(c.should_litres) * f) };
     const inc = standard.filter(s => !s.standard_complete && o.units_painted[s.product]).map(s => s.product);
@@ -4412,6 +4468,46 @@ async function runToolCore(name, input) {
 // marked cacheable, so each research round after the first starts faster.
 // The date line is a separate, uncached block so the cache survives the day.
 
+// 11-12-2026 (c): topics Gerhard has not signed off yet.
+const UNVERIFIED_TOOLS = new Set(['get_paint_costing', 'find_data']);
+const UNVERIFIED_NOTE = '⚠ Still being verified: this answer uses a part of Matrix the bot has only just been given. '
+  + 'Please check the figures with Gerhard before using them.';
+function unverifiedTools(toolsUsed) {
+  const out = [];
+  for (const t of toolsUsed || []) {
+    let key = null;
+    if (UNVERIFIED_TOOLS.has(t.tool)) key = t.tool;
+    else if ((t.tool === 'query_data' || t.tool === 'list_data_sources') && t.input && t.input.source && !DATA_SOURCES[t.input.source]) key = 'any_table';
+    if (key && !BOT_VERIFIED_TOOLS.has(key) && !out.includes(key)) out.push(key);
+  }
+  return out;
+}
+const esc = v => String(v === null || v === undefined ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+async function mailReview({ who, question, answer, toolsUsed, outcome, ms, unverified, tag }) {
+  if (!RESEND_API_KEY || !BOT_REVIEW_EMAIL.length) return 'off';
+  try {
+    const tools = (toolsUsed || []).map(t => `${esc(t.tool)}${t.input && Object.keys(t.input).length ? ' ' + esc(JSON.stringify(t.input).slice(0, 300)) : ''}`
+      + `${t.error ? ' — <b style="color:#B71C1C">ERROR: ' + esc(String(t.error).slice(0, 200)) + '</b>' : ''}`);
+    const row = (k, v) => `<tr><td style="padding:4px 10px 4px 0;color:#555;vertical-align:top;white-space:nowrap"><b>${k}</b></td><td style="padding:4px 0">${v}</td></tr>`;
+    const html = `<div style="font-family:Arial,sans-serif;font-size:13px;color:#222">`
+      + `<div style="background:#1F3864;color:#fff;padding:8px 12px;font-weight:bold">RippelAI — question asked</div>`
+      + `<table style="border-collapse:collapse;margin:10px 0">`
+      + row('Asked by', esc(who || '(no name given)')) + row('When', esc(saClock()) + ' SAST')
+      + row('Outcome', esc(outcome) + ` · ${Math.round(ms / 1000)} s` + (unverified.length ? ' · <b style="color:#B71C1C">STILL BEING VERIFIED line shown</b>' : ''))
+      + row('Question', esc(String(question || '').slice(0, 4000)).replace(/\n/g, '<br>'))
+      + row('Data read', tools.length ? tools.join('<br>') : 'none — answered without reading Matrix') + `</table>`
+      + `<div style="border:1px solid #ccc;padding:10px;white-space:pre-wrap">${esc(String(answer || '').slice(0, 12000))}</div>`
+      + `<p style="color:#777;font-size:11px">Sent for review after every bot question. The same record is in Matrix table bot_question_log.</p></div>`;
+    const subject = `RippelAI: ${who || 'no name'} asked — ${String(question || '').replace(/\s+/g, ' ').slice(0, 70)}`;
+    const resp = await fetch('https://api.resend.com/emails', { method: 'POST', signal: AbortSignal.timeout(6000),
+      headers: { Authorization: `Bearer ${RESEND_API_KEY}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: BOT_REVIEW_FROM, to: BOT_REVIEW_EMAIL, subject, html }) });
+    if (resp.status === 200 || resp.status === 201) return 'sent';
+    console.log(`[${tag}] review e-mail not sent: HTTP ${resp.status}`);
+    return 'failed';
+  } catch (e) { console.log(`[${tag}] review e-mail not sent: ${e.message}`); return 'failed'; }
+}
+
 const LIMIT_TEXT = ms => ms >= 60000 ? `${Math.round(ms / 60000)} minutes` : `${Math.round(ms / 1000) + 4} seconds`;
 
 async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 'chat', financePin = null }) {
@@ -4425,6 +4521,10 @@ async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 
     : (lastUser.content || []).filter(c => c.type === 'text').map(c => c.text).join(' ')) : '';
   const toolsUsed = [];
   const logTurn = async (outcome, answerText) => {
+    const mail = mailReview({ who, question, answer: answerText, toolsUsed, outcome, ms: elapsed(), unverified: unverifiedTools(toolsUsed), tag });
+    try { await logTurnRow(outcome, answerText); } finally { await mail; }
+  };
+  const logTurnRow = async (outcome, answerText) => {
     try {
       const { error } = await supabase.from('bot_question_log').insert({
         asked_by: who, question: String(question || '').slice(0, 4000),
@@ -4485,8 +4585,14 @@ async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 
         continue;
       }
       console.log(`[${tag}] done in ${elapsed()}ms`);
-      const answerText = (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+      let answerText = (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
       const outcome = data.error ? 'api_error' : 'answered';
+      if (!data.error && unverifiedTools(toolsUsed).length && Array.isArray(data.content)) {
+        // the chat page shows the FIRST text block, so the line goes onto that block
+        const tb = data.content.find(c => c.type === 'text');
+        if (tb) tb.text = String(tb.text || '') + '\n\n' + UNVERIFIED_NOTE; else data.content.push({ type: 'text', text: UNVERIFIED_NOTE });
+        answerText += '\n\n' + UNVERIFIED_NOTE;
+      }
       await logTurn(outcome, answerText || JSON.stringify(data.error || ''));
       return { response: data, outcome };
     }
