@@ -70,6 +70,19 @@
 //   POs, payables, payment schedule, supplier spend, reconciliation) and the
 //   unit cost are general information and stay open, as before. New page
 //   mode "finance_check" tells the chat page whether a PIN was accepted.
+// 11-12-2026 (Gerhard — Fritz was told "there are no Kal-Gard invoices in
+//   Matrix"): the bot could read only the tables typed into DATA_SOURCES, and
+//   the Consumables Costing tables were not among them.
+//   * get_paint_costing: paint / sand purchases (invoice log), paint rate,
+//     STANDARD paint per unit from surface area, usage checks SHOULD against
+//     USED, painted parts and areas — the views the Consumables screen uses.
+//   * find_data + bot_catalog(): the bot can now find and read ANY Matrix
+//     table or view (bot_catalog_11Dec.sql). User / PIN / permission tables
+//     and PIN / password columns are never readable; cashflow and contract
+//     money stay behind the Finance PIN (cf_ tables now included there).
+//   * Rule: never say something is not in Matrix before find_data was tried
+//     and the name was searched with wildcards (Kalgard / Kal-Gard).
+//   Nothing else changed.
 //   get_cashflow what-if: income_late_for delays the income of ONE contract.
 // ============================================================
 
@@ -404,6 +417,42 @@ BLUE CARD — THE ANSWERS ON THE CARDS (tablet build cards, FAT, PDI):
 - For how many guns are built / serial counts use get_rll_units_built; this
   tool is for what is written on the cards.
 
+NEVER SAY "IT IS NOT IN MATRIX" TOO SOON:
+- You only see what your tools read. "My tool found nothing" is NOT "Matrix
+  has nothing". Before you tell anyone that something is not in Matrix:
+  1) call find_data with a keyword (and a second, related keyword if the
+     first finds nothing: paint / consumable / invoice, casting / x-ray,
+     inspection / FAI ...) and read the best matching table with query_data;
+  2) search names with wildcards, because names are typed in many ways:
+     Kalgard, Kal-Gard, Kal Gard and KALGARD are the same supplier — use
+     ilike with % between the parts ("%kal%gard%"), never an exact match;
+  3) check supplier_po / po_lines as well when the question is about a
+     supplier's invoices or orders.
+- If it is still not found, say exactly: "I could not find it in the Matrix
+  data I can read" and name the tables you searched — never "there are none
+  in Matrix".
+- Invoices in Matrix are in more than one place: supplier payments (Finance
+  sync), PO lines, component pricing, and the Consumables Costing invoice log
+  (paint and sand). Say which one you looked at.
+
+PAINT AND CONSUMABLES (GunKote paint, sandblasting sand):
+- Any question about paint, GunKote / Gun-Kote, Kal-Gard, sand, consumables,
+  paint usage, "are we using too much paint", paint cost per gun or sight
+  -> get_paint_costing. Kal-Gard is the paint supplier: its invoices are the
+  Paint lines of the Consumables Costing invoice log.
+- Lead with the usage check: what SHOULD have been used (standard), what WAS
+  used, the difference in litres and rand, and "used is n x the standard".
+  Then the purchases (litres, rand, rate per litre) if asked.
+- Say what each figure is: purchases are ACTUAL (invoiced, excl. VAT unless
+  marked); the standard is an ESTIMATE from painted surface area at the
+  paint maker's spec coverage (no overspray, extra coats or mixing loss);
+  USED is worked out from paint bought less paint left, where paint left and
+  units painted were typed in. Give rand excl. VAT and incl. VAT.
+- When a product's standard is marked INCOMPLETE, say so plainly: SHOULD is
+  then too low and the overuse looks bigger than it is. Never present an
+  incomplete comparison as final.
+- Never state a cause for the overuse — the data shows how much, not why.
+
 SOURCE AND TIME ON EVERY ANSWER:
 - Every tool result has _meta with sources (plain names) and data_read_at.
   End every answer that uses tool data with ONE short line:
@@ -695,6 +744,28 @@ const TOOLS = [
     }, required: ['project_name'] }
   },
   {
+    name: 'find_data',
+    description: 'Search EVERY table and view in Matrix by keyword (table names, column names, descriptions) to find where '
+      + 'something is kept. Use it whenever no specific tool fits, and ALWAYS before saying something is not in Matrix. '
+      + 'Returns the matching tables with their columns; then read one with query_data. Leave keyword out for the full list of table names.',
+    input_schema: { type: 'object', properties: {
+      keyword: { type: 'string', description: 'One or two words, e.g. paint, invoice, casting, inspection, serial.' }
+    }}
+  },
+  {
+    name: 'get_paint_costing',
+    description: 'Consumables Costing — GunKote paint (Kal-Gard) and sandblasting sand: every purchase in the invoice log with '
+      + 'litres, rand and the rate per litre; the STANDARD paint per unit from painted surface area for GRN40, XRGL40 and RLL; '
+      + 'the usage checks (SHOULD have used against USED, over in litres and rand, used = n x the standard); painted parts and '
+      + 'their areas; estimated costs allocated to projects. Use for any paint, Kal-Gard, sand or consumables question.',
+    input_schema: { type: 'object', properties: {
+      type:    { type: 'string', description: 'Paint or Sand — only those invoices in the list (default all).' },
+      product: { type: 'string', description: 'GRN40, XRGL40 or RLL — also list that product\'s painted parts with their surface areas.' },
+      parts:   { type: 'boolean', description: 'List the painted parts of all products.' },
+      show_all:{ type: 'boolean', description: 'Up to 300 parts instead of 40.' }
+    }}
+  },
+  {
     name: 'list_data_sources',
     description: 'Lists the tables and views the assistant is allowed to read, '
       + 'with a one-line description of each. Pass a source name to also get '
@@ -714,7 +785,7 @@ const TOOLS = [
       + 'Keep it to a few calls per answer. For totals/counts per group set '
       + 'group_by (and sum_columns); otherwise rows are returned (max 200).',
     input_schema: { type: 'object', properties: {
-      source:  { type: 'string', description: 'Allowed table/view name from list_data_sources.' },
+      source:  { type: 'string', description: 'Table/view name from list_data_sources or find_data (any Matrix table or view).' },
       select:  { type: 'string', description: 'Comma-separated column names, or * (default). No functions or joins.' },
       filters: { type: 'array', description: 'AND-ed conditions.', items: { type: 'object', properties: {
         column: { type: 'string' },
@@ -2951,6 +3022,175 @@ const DATA_SOURCES = {
 
 const validIdent = x => typeof x === 'string' && /^[A-Za-z0-9_]+$/.test(x);
 
+// ── 11-12-2026: the bot can find and read ANY Matrix table or view ──────────
+// Until now query_data could read only the tables typed into DATA_SOURCES, so
+// anything newer (Consumables Costing, castings, FAI ...) "did not exist" for
+// the bot. The database function public.bot_catalog() (bot_catalog_11Dec.sql)
+// lists every table and view in Matrix with its columns; find_data searches
+// that list, and list_data_sources / query_data accept any name on it.
+// Never readable: user, PIN, password, permission and login tables, the
+// bot's own logs, and any column that holds a PIN / password / secret.
+// Cashflow (cf_) and the contract-money tables stay behind the Finance PIN.
+// If bot_catalog() is not installed the bot works as before (DATA_SOURCES).
+const CATALOG_BLOCKED = /(^|_)(users?|pins?|passwords?|secrets?|tokens?|logins?|auth|permissions?|sessions?|credentials?)(_|$)|^bot_/i;
+const COLUMN_HIDDEN = /pin|password|passwd|secret|token|hash|api_?key/i;
+async function botCatalog() {
+  const c = await cached('bot_catalog', 300000, async () => {
+    try {
+      const { data, error } = await supabase.rpc('bot_catalog');
+      if (error) return { error: error.message };
+      const list = (Array.isArray(data) ? data : []).filter(t => t && validIdent(t.name));
+      return { map: new Map(list.map(t => [t.name, t])) };
+    } catch (e) { return { error: e.message }; }
+  });
+  return c && c.map ? c.map : null;
+}
+const sourceBlocked = name => CATALOG_BLOCKED.test(String(name || ''));
+async function sourceInfo(name) {
+  if (!validIdent(name) || sourceBlocked(name)) return null;
+  if (DATA_SOURCES[name]) return { name, description: DATA_SOURCES[name] };
+  const cat = await botCatalog();
+  const t = cat && cat.get(name);
+  return t ? { name, description: `Matrix ${t.kind || 'table'} (no description recorded)`, columns: t.columns } : null;
+}
+function hideColumns(rows) {
+  return rows.map(r => { const o = {}; for (const [k, v] of Object.entries(r)) if (!COLUMN_HIDDEN.test(k)) o[k] = v; return o; });
+}
+async function find_data(keyword) {
+  const cat = await botCatalog();
+  const words = String(keyword || '').toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length > 1);
+  const all = new Map();
+  for (const [name, description] of Object.entries(DATA_SOURCES)) all.set(name, { name, description, columns: [] });
+  if (cat) for (const t of cat.values()) {
+    if (sourceBlocked(t.name)) continue;
+    const cur = all.get(t.name) || { name: t.name, description: '' };
+    all.set(t.name, { ...cur, kind: t.kind, rows: t.rows, columns: (t.columns || []).filter(c => !COLUMN_HIDDEN.test(c)) });
+  }
+  const tag = t => (FINANCE_SOURCES.has(t.name) || /^cf_/.test(t.name)) ? 'Finance PIN needed' : undefined;
+  const note = cat ? undefined : 'The full Matrix table list is not installed (bot_catalog) — only the built-in sources were searched.';
+  if (!words.length) {
+    return { tables_total: all.size, tables: [...all.values()].map(t => t.name).sort(), note,
+      how: 'Call find_data with a keyword, or list_data_sources(source) for the columns of one table.' };
+  }
+  // singular / plural and "kalgard" vs "kal_gard": compare with the separators taken out too
+  const flat = s => String(s || '').toLowerCase().replace(/[^a-z0-9]/g, '');
+  const hits = [];
+  for (const t of all.values()) {
+    let score = 0; const cols = [];
+    for (const w of words) {
+      const stem = w.replace(/(ies|es|s)$/, '');
+      if (t.name.toLowerCase().includes(w) || flat(t.name).includes(stem)) score += 3;
+      if (String(t.description || '').toLowerCase().includes(stem)) score += 2;
+      for (const c of t.columns || []) if (c.toLowerCase().includes(stem) && !cols.includes(c)) cols.push(c);
+    }
+    if (cols.length) score += 1;
+    if (score) hits.push({ score, name: t.name, kind: t.kind, approx_rows: t.rows === null || t.rows === undefined ? undefined : t.rows,
+      description: t.description || undefined, matching_columns: cols.slice(0, 8), columns: (t.columns || []).slice(0, 40), access: tag(t) });
+  }
+  hits.sort((a, b) => b.score - a.score || a.name.localeCompare(b.name));
+  return capPayload({ keyword, matches_total: hits.length, matches: hits.slice(0, 15).map(({ score, ...h }) => h), note,
+    how: hits.length ? 'Read the best match with query_data (use its real column names). The keyword is matched on table and column NAMES — '
+      + 'a supplier or part name is found by querying the rows (ilike), not here.'
+      : 'No table or column name holds that word. Try a related word (e.g. paint / consumable / invoice) before saying it is not in Matrix.' }, 'matches');
+}
+
+// ── 11-12-2026: get_paint_costing — Consumables Costing (paint and sand) ───
+// The Matrix Consumables Costing screen (frm_consumables.py): the invoice
+// log (consumable_invoices — the Kal-Gard GunKote paint purchases and sand),
+// the paint rate, the STANDARD paint per unit from painted surface area
+// (view v_paint_standard_per_unit), the usage checks SHOULD against USED
+// (view v_paint_usage_check — the same sums as tab 6 of the screen), the
+// painted parts with their areas (finishing_bom) and the estimated costs
+// allocated to projects. Read-only; nothing is worked out a second way.
+async function get_paint_costing(args) {
+  const a = args || {};
+  const product = String(a.product || '').trim().toUpperCase().replace(/^XRGL$/, 'XRGL40').replace(/^GRN$/, 'GRN40');
+  const [inv, std, chk, fac, fb, alloc] = await Promise.all([
+    fetchAll('consumable_invoices', '*', { order: 'invoice_date', maxRows: 5000 }),
+    fetchAll('v_paint_standard_per_unit', '*', { maxRows: 100 }),
+    fetchAll('v_paint_usage_check', '*', { maxRows: 500 }),
+    fetchAll('consumable_size_factors', '*', { maxRows: 100 }),
+    fetchAll('finishing_bom', '*', { order: 'item_name', maxRows: 5000 }),
+    fetchAll('consumable_project_allocations', 'project_name,paint_cost,sand_cost,total_cost,qty', { maxRows: 20000 })
+  ]);
+  if (inv.error) return { error: `Could not read the consumables invoice log: ${inv.error}` };
+  const gaps = [];
+  const want = (res, what) => { if (res.error) { gaps.push(`${what} could not be read: ${res.error}`); return []; } return res.data || []; };
+  const stdRows = want(std, 'The paint standard per unit'), chkRows = want(chk, 'The usage checks'),
+        facRows = want(fac, 'The size factors'), fbRows = want(fb, 'The Finishing BOM'), alRows = want(alloc, 'The project allocations');
+
+  const byType = {};
+  for (const r of inv.data) {
+    const t = r.consumable_type || 'Other';
+    byType[t] = byType[t] || { lines: 0, qty: 0, cost: 0, unit: r.unit || '', first: null, last: null };
+    const b = byType[t]; b.lines++; b.qty += num(r.qty); b.cost += num(r.total_cost);
+    const d = String(r.invoice_date || '').slice(0, 10);
+    if (d) { if (!b.first || d < b.first) b.first = d; if (!b.last || d > b.last) b.last = d; }
+  }
+  const totals = Object.entries(byType).map(([type, b]) => ({ type, invoice_lines: b.lines, qty: r2(b.qty), unit: b.unit,
+    cost_excl_vat: r2(b.cost), cost_incl_vat: r2(b.cost * (1 + VAT_RATE)), rate_excl_vat: b.qty ? r2(b.cost / b.qty) : null,
+    rate_is: `R per ${/kg/i.test(b.unit) ? 'kg' : 'litre'} = total cost / total quantity of every logged invoice`, first_invoice: b.first, last_invoice: b.last }));
+  const typeQ = String(a.type || '').trim().toLowerCase();
+  const invoices = inv.data.filter(r => !typeQ || String(r.consumable_type || '').toLowerCase().startsWith(typeQ))
+    .map(r => ({ date: String(r.invoice_date || '').slice(0, 10), type: r.consumable_type, qty: num(r.qty), unit: r.unit,
+      cost_excl_vat: r2(num(r.total_cost)), rate: num(r.qty) ? r2(num(r.total_cost) / num(r.qty)) : null,
+      supplier_ref: r.supplier_ref || null, note: trimCell(r.note || '') || null }));
+
+  const perM2 = facRows.find(f => f.size_class === 'PER_M2');
+  const standard = stdRows.map(s => ({ product: s.product, painted_parts: s.painted_parts, parts_with_area: s.parts_with_area,
+    standard_complete: !!s.standard_complete, m2_per_unit: num(s.m2_per_unit), litres_per_unit: num(s.litres_per_unit),
+    cost_per_unit_excl_vat: num(s.cost_per_unit_excl), cost_per_unit_incl_vat: num(s.cost_per_unit_incl),
+    warning: s.standard_complete ? undefined : 'INCOMPLETE — some painted parts have no surface area yet, so this standard is too low' }));
+  const checks = chkRows.map(c => {
+    const f = num(c.scenario_factor) || 1;
+    const o = { check: c.label, from: c.date_from, to: c.date_to,
+      units_painted: { GRN40: num(c.units_grn40), XRGL40: num(c.units_xrgl40), RLL: num(c.units_rll) },
+      paint_at_start_litres: num(c.opening_litres), paint_bought_litres: num(c.bought_litres), paint_left_litres: num(c.litres_left),
+      rate_per_litre_excl_vat: num(c.rate_per_litre_excl),
+      should_have_used: { litres: num(c.should_litres), rand_excl_vat: num(c.should_r_excl), rand_incl_vat: num(c.should_r_incl) },
+      used: { litres: num(c.used_litres), rand_excl_vat: num(c.used_r_excl), rand_incl_vat: num(c.used_r_incl) },
+      over_standard: { litres: num(c.over_litres), rand_excl_vat: num(c.over_r_excl), rand_incl_vat: num(c.over_r_incl) },
+      used_is_times_the_standard: c.used_times_standard === null || c.used_times_standard === undefined ? null : num(c.used_times_standard) };
+    if (Math.abs(f - 1) > 1e-9) o.scenario = { standard_times: f, litres: r2(num(c.should_litres) * f), rand_excl_vat: r2(num(c.should_r_excl) * f),
+      used_against_scenario_litres: r2(num(c.used_litres) - num(c.should_litres) * f) };
+    const inc = standard.filter(s => !s.standard_complete && o.units_painted[s.product]).map(s => s.product);
+    const none = ['GRN40', 'XRGL40', 'RLL'].filter(p => o.units_painted[p] && !standard.some(s => s.product === p));
+    if (inc.length || none.length) o.warning = `The standard is not complete for ${[...inc, ...none].join(', ')} (painted parts without a surface area) — `
+      + 'SHOULD is too low and OVER / "times the standard" too high until those areas are loaded.';
+    return o;
+  });
+
+  const out = {
+    purchases_ACTUAL: { totals, invoices_total: invoices.length, invoices: invoices.slice(-60),
+      note: 'Landed cost excl. VAT as logged on Consumables Costing → Invoice Log. The 2026 paint lines are the Kal-Gard GunKote purchases; '
+        + 'Supplier Ref is the Kal-Gard purchase order (POA) number, and the note gives the paint code, project and freight.' },
+    standard_per_unit_ESTIMATED: { litres_per_m2: perM2 ? num(perM2.paint_l) : null, products: standard,
+      note: 'What the paint SHOULD be: painted surface area (SolidWorks, mm² x qty per unit) x litres per m² x the paint rate. '
+        + 'The litres per m² is the Gun-Kote spec-sheet coverage — a theoretical figure with no overspray, extra coats or mixing loss.' },
+    usage_checks: { checks, note: 'USED = paint at the start + paint bought in the period - paint left (the paint left and the units painted are typed in on the check, not measured by Matrix).' }
+  };
+  if (product || a.parts === true) {
+    const rows = fbRows.filter(r => r.sprayed && (!product || String(r.product || '').toUpperCase() === product));
+    const parts = rows.map(r => { const area = num(r.surface_area_mm2), per = num(r.qty_per_unit);
+      return { product: r.product, part: r.item_name, stock_code: r.stock_code || null, qty_per_unit: per,
+        area_mm2: area || null, m2_per_unit: area ? Math.round(area / 1e6 * per * 1e5) / 1e5 : null,
+        litres_per_unit: area && perM2 ? Math.round(area / 1e6 * per * num(perM2.paint_l) * 1e5) / 1e5 : null }; })
+      .sort((x, y) => num(y.m2_per_unit) - num(x.m2_per_unit));
+    out.painted_parts = { product: product || 'all', parts_total: parts.length, without_area: parts.filter(p => !p.area_mm2).map(p => p.part),
+      parts: parts.slice(0, a.show_all === true ? 300 : 40) };
+  }
+  if (alRows.length) {
+    const g = {};
+    for (const r of alRows) { const k = r.project_name || '(no project)'; g[k] = g[k] || { project: k, lines: 0, paint: 0, sand: 0 };
+      g[k].lines++; g[k].paint += num(r.paint_cost); g[k].sand += num(r.sand_cost); }
+    out.allocated_to_projects_ESTIMATED = { projects: Object.values(g).map(x => ({ project: x.project, lines: x.lines,
+      paint_cost_excl_vat: r2(x.paint), sand_cost_excl_vat: r2(x.sand), total_excl_vat: r2(x.paint + x.sand) })),
+      note: 'Estimated costs logged on the Project Allocation tab (size factor or area x rate) — not measured usage.' };
+  }
+  out.gaps = gaps;
+  return out;
+}
+
 function trimCell(v) {
   return typeof v === 'string' && v.length > 120 ? v.slice(0, 120) + '…' : v;
 }
@@ -2971,22 +3211,29 @@ async function list_data_sources(source) {
   if (!source) {
     return {
       sources: Object.entries(DATA_SOURCES).map(([name, description]) => ({ name, description })),
-      note: 'Read-only. Call list_data_sources with a source name to see its real columns before querying it.'
+      note: 'Read-only. These are the described sources; find_data(keyword) searches EVERY Matrix table and view. '
+        + 'Call list_data_sources with a source name to see its real columns before querying it.'
     };
   }
-  if (!DATA_SOURCES[source]) return { error: `"${source}" is not an available source. Use list_data_sources with no argument to see the list.` };
+  const info = await sourceInfo(source);
+  if (!info) return { error: `"${source}" is not a table or view the assistant can read. Use find_data(keyword) to search for the right one.` };
   const { data, error } = await supabase.from(source).select('*').limit(1);
   if (error) return { error: `Could not read ${source}: ${error.message}` };
   if (!data || data.length === 0) {
-    return { source, description: DATA_SOURCES[source], columns: null,
-      note: 'No rows came back — the table may be empty, or the bot has no read access to it (RLS returns zero rows silently), so columns are unknown.' };
+    return { source, description: info.description, columns: info.columns ? info.columns.filter(c => !COLUMN_HIDDEN.test(c)) : null,
+      note: 'No rows came back — the table may be empty, or the bot has no read access to it (RLS returns zero rows silently).' };
   }
-  return { source, description: DATA_SOURCES[source], columns: Object.keys(data[0]), sample_row: trimRows(data)[0] };
+  const row = hideColumns(data)[0];
+  return { source, description: info.description, columns: Object.keys(row), sample_row: trimRows([row])[0] };
 }
 
 async function query_data(args) {
   const source = args.source;
-  if (!DATA_SOURCES[source]) return { error: `"${source}" is not an available source. Use list_data_sources to see the list.` };
+  if (!(await sourceInfo(source))) return { error: `"${source}" is not a table or view the assistant can read. Use find_data(keyword) to search for the right one.` };
+  const hidden = [String(args.select || ''), args.order_by, args.group_by, ...(Array.isArray(args.sum_columns) ? args.sum_columns : []),
+    ...(Array.isArray(args.filters) ? args.filters.map(f => f && f.column) : [])]
+    .join(',').split(',').map(x => String(x || '').trim()).filter(c => c && c !== '*' && COLUMN_HIDDEN.test(c));
+  if (hidden.length) return { error: `Column "${hidden[0]}" is not readable (PIN / password / secret columns are never shown).` };
 
   const selParts = String(args.select || '*').split(',').map(x => x.trim()).filter(Boolean);
   for (const c of selParts) if (c !== '*' && !validIdent(c)) return { error: `Invalid column "${c}" in select (plain column names only).` };
@@ -3051,7 +3298,7 @@ async function query_data(args) {
     q = q.limit(limit);
     const { data, error } = await q;
     if (error) return { error: `Query on ${source} failed: ${error.message}` };
-    const out = { source, row_count: data.length, rows: trimRows(data),
+    const out = { source, row_count: data.length, rows: trimRows(hideColumns(data)),
       note: data.length === 0 ? 'No rows. Either nothing matches, or the bot has no read access to this table (RLS returns zero rows silently).'
         : (data.length >= limit ? `Showing the first ${limit} rows — there may be more.` : undefined) };
     return data.length ? capPayload(out, 'rows') : out;
@@ -4048,6 +4295,7 @@ const TOOL_SOURCES = {
   get_bluecard_answers:          ['weapon_builds', 'weapon_fat_results', 'weapon_pdi_results'],
   get_build_progress:            ['v_build_progress', 'build_dependencies', 'build_roots', 'stock_items', 'projects'],
   get_production_plan:           ['production_plan_activities', 'production_plan_meta'],
+  get_paint_costing:             ['consumable_invoices', 'v_paint_standard_per_unit', 'v_paint_usage_check', 'finishing_bom', 'consumable_project_allocations'],
   get_cashflow:                  ['cf_months', 'cf_sections', 'cf_groups', 'cf_lines', 'cf_entries', 'cf_bank_accounts', 'cf_bank_balances', 'cf_settings'],
 };
 const SOURCE_LABELS = {
@@ -4064,7 +4312,9 @@ const SOURCE_LABELS = {
   v_build_progress: 'Production Progress', build_roots: 'top assemblies',
   production_plan_activities: 'Production Plan', production_plan_meta: 'Production Plan end dates',
   cf_months: 'Cashflow', cf_sections: 'Cashflow', cf_groups: 'Cashflow', cf_lines: 'Cashflow', cf_entries: 'Cashflow',
-  cf_bank_accounts: 'Cashflow bank balances', cf_bank_balances: 'Cashflow bank balances', cf_settings: 'Cashflow'
+  cf_bank_accounts: 'Cashflow bank balances', cf_bank_balances: 'Cashflow bank balances', cf_settings: 'Cashflow',
+  consumable_invoices: 'Consumables Costing invoice log', v_paint_standard_per_unit: 'Paint standard per unit',
+  v_paint_usage_check: 'Paint usage checks', finishing_bom: 'Finishing BOM', consumable_project_allocations: 'Consumables allocations'
 };
 const saClock = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Johannesburg', day: '2-digit',
   month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).replace(',', '');
@@ -4093,7 +4343,8 @@ function financeAccess(who, pin) {
 }
 function isFinanceCall(name, input) {
   if (FINANCE_TOOLS.has(name)) return true;
-  return (name === 'query_data' || name === 'list_data_sources') && !!input && FINANCE_SOURCES.has(String(input.source || ''));
+  const src = String((input && input.source) || '');
+  return (name === 'query_data' || name === 'list_data_sources') && (FINANCE_SOURCES.has(src) || /^cf_/i.test(src));
 }
 
 async function runTool(name, input, who, admin, pin) {
@@ -4134,6 +4385,8 @@ async function runToolCore(name, input) {
     if (name === 'get_po_reconciliation_summary') return await get_po_reconciliation_summary();
     if (name === 'get_po_reconciliation_issues')  return await get_po_reconciliation_issues(input.outcome_filter);
     if (name === 'get_project_financial_summary') return await get_project_financial_summary(input.project_name);
+    if (name === 'find_data')                     return await find_data(input.keyword);
+    if (name === 'get_paint_costing')             return await get_paint_costing(input);
     if (name === 'list_data_sources')             return await list_data_sources(input.source);
     if (name === 'query_data')                    return await query_data(input);
     if (name === 'list_projects')                 return await list_projects();
@@ -4289,7 +4542,7 @@ exports.handler = async function (event) {
       for (const p of products) results.push(await saveSnapshot(p));
       return json({ mode: 'snapshot', results, ms: elapsed() });
     }
-    if (!body.tool || !TOOL_SOURCES[body.tool] && !['query_data', 'list_data_sources'].includes(body.tool))
+    if (!body.tool || !TOOL_SOURCES[body.tool] && !['query_data', 'list_data_sources', 'find_data'].includes(body.tool))
       return json({ error: `Unknown tool "${body.tool}"` });
     return json({ mode: 'tool', tool: body.tool, result: await runTool(body.tool, body.input || {}, null, true), ms: elapsed() });
   }
