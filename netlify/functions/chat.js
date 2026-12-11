@@ -104,6 +104,10 @@
 //   * bot_question_log is written exactly as before (it has logged every
 //     question and answer since October); the answer in it now includes the
 //     "still being verified" line when one was shown.
+// 11-12-2026 (d) (Gerhard): the system is called MATRIX, not P-M-S. Every
+//   wording in the rules, tool descriptions and tool results now says Matrix,
+//   and the bot corrects a user who uses the old name (once per conversation).
+//   Wording only - no figure, tool or rule about data changed.
 //   get_cashflow what-if: income_late_for delays the income of ONE contract.
 // ============================================================
 
@@ -252,13 +256,13 @@ STOCK/BUILD READINESS RULES:
 - If parent fully covers the need, child shortages are not real blockers.
 
 FINANCE / PO RULES (permanent business knowledge):
-- PMS/FINANCE GRANULARITY: a single PMS PO can have multiple deliveries/
+- Matrix/FINANCE GRANULARITY: a single Matrix PO can have multiple deliveries/
   batches (separate po_lines rows) to control stock intake timing and
   cashflow. Finance always pays and records against the PO AS A WHOLE
   (po_base) — never against one delivery line. Never compare a Finance
-  payment to a single po_lines row; always aggregate PMS data to po_base
+  payment to a single po_lines row; always aggregate Matrix data to po_base
   level first, or the comparison is invalid and will show false mismatches.
-- VAT: every PMS PO value EXCLUDES 15% VAT. Siva's Finance payment figures
+- VAT: every Matrix PO value EXCLUDES 15% VAT. Siva's Finance payment figures
   and all payment/cashflow PLANNING numbers include 15% VAT — that is what
   actually gets paid. ALWAYS show three figures: the amount excl. VAT, the
   VAT amount (15%), and the amount incl. VAT. Never show only one.
@@ -273,7 +277,7 @@ FINANCE / PO RULES (permanent business knowledge):
   received-not-paid (goods in, Finance has not paid it yet),
   paid-not-received (prepaid/deposit, goods not yet in — "limbo"),
   ordered-not-received (still to be delivered, commitment).
-  Finance payments that match no PMS PO (non-PMS or UNKNOWN PO) are NOT
+  Finance payments that match no Matrix PO (non-Matrix or UNKNOWN PO) are NOT
   counted in these buckets; they are reported separately.
 - Finance payments only exist in the system from when the SharePoint sync
   started. A PO with goods received and no Finance record may have been
@@ -291,14 +295,14 @@ FINANCE / PO RULES (permanent business knowledge):
 - Supplier deposits: some suppliers require an upfront deposit before
   starting a job. A deposit against a PO with no delivery yet is NORMAL,
   not a discrepancy.
-- "#" mark on an invoice number: Siva marks legacy (non-PMS) POs with "#"
+- "#" mark on an invoice number: Siva marks legacy (non-Matrix) POs with "#"
   — that line is excluded from sync and never reaches the reconciliation.
-- outcome = "UNKNOWN PO": the sync could not match a payment to a PMS PO.
+- outcome = "UNKNOWN PO": the sync could not match a payment to a Matrix PO.
   This is a FLAG TO INVESTIGATE, not an automatic error — it may be a
   legacy PO not yet marked "#", something unrelated to current projects,
   or a genuine mapping error. Never dismiss it, never call it a confirmed
   error.
-- outcome = "MATCHED": Finance and PMS agree — no action needed.
+- outcome = "MATCHED": Finance and Matrix agree — no action needed.
 - PROJECT FINANCIALS: budgets and contract values are NOT yet loaded for
   any project (budget is R0 everywhere; the contracts and deposits tables
   are empty). Never state profit, margin or budget remaining for a project
@@ -441,6 +445,14 @@ BLUE CARD — THE ANSWERS ON THE CARDS (tablet build cards, FAT, PDI):
   on FAT; say so rather than calling it a failure.
 - For how many guns are built / serial counts use get_rll_units_built; this
   tool is for what is written on the cards.
+
+THE NAME OF THE SYSTEM:
+- The system is called MATRIX (Rippel Matrix). It is no longer called by its
+  old three-letter name. Always say "Matrix" in every answer.
+- If the person uses the old name (P-M-S, or "Production Management
+  System"), answer the question as normal and add ONE short, friendly line
+  at the end: "Note: the system is now called Matrix." Say it once per
+  conversation, not on every answer.
 
 NEVER SAY "IT IS NOT IN MATRIX" TOO SOON:
 - You only see what your tools read. "My tool found nothing" is NOT "Matrix
@@ -686,9 +698,9 @@ const TOOLS = [
   {
     name: 'get_open_po_value',
     description: 'True cash position on open POs, aggregated per PO base and '
-      + 'counting only POs that exist in the PMS: committed, already paid, '
+      + 'counting only POs that exist in Matrix: committed, already paid, '
       + 'scheduled-pending, and net still owed — excl VAT, VAT and incl VAT. '
-      + 'Finance payments that match no PMS PO are reported separately, not '
+      + 'Finance payments that match no Matrix PO are reported separately, not '
       + 'subtracted. Use for PO exposure, outstanding commitments, cashflow.',
     input_schema: { type: 'object', properties: {} }
   },
@@ -747,7 +759,7 @@ const TOOLS = [
   },
   {
     name: 'get_po_reconciliation_summary',
-    description: 'Summary of PMS-vs-Finance PO reconciliation: count and total '
+    description: 'Summary of Matrix-vs-Finance PO reconciliation: count and total '
       + 'value per outcome category (MATCHED, AMOUNT DIFFERENCE, UNKNOWN PO, '
       + 'NOT YET PAID PER FINANCE). Use for overall reconciliation health or '
       + '"do our numbers match Finance" questions.',
@@ -777,7 +789,7 @@ const TOOLS = [
     input_schema: { type: 'object', properties: {
       project_name: {
         type: 'string',
-        description: 'Exact project name/code as used in the PMS, e.g. "2026 400 RLL", "2026 1100 GRN". Required.'
+        description: 'Exact project name/code as used in Matrix, e.g. "2026 400 RLL", "2026 1100 GRN". Required.'
       }
     }, required: ['project_name'] }
   },
@@ -2545,12 +2557,12 @@ async function get_open_po_value() {
   const stillOwed = rows.reduce((s, r) => s + Math.max(0, num(r.committed_excl) - num(r.finance_paid_excl)), 0);
   const overpaid  = rows.reduce((s, r) => s + Math.max(0, num(r.finance_paid_excl) - num(r.committed_excl)), 0);
 
-  // Finance payments that match no PMS PO — reported, never subtracted
+  // Finance payments that match no Matrix PO — reported, never subtracted
   const rec = await fetchAll('v_finance_po_reconciliation', 'po_base, finance_net_paid_excl, outcome',
     { order: 'po_base', mod: q => q.eq('outcome', 'UNKNOWN PO') });
 
   return {
-    basis: 'Aggregated per PO base, PMS POs only. Committed = greater of ordered and received. Finance paid = payments matched to those POs.',
+    basis: 'Aggregated per PO base, Matrix POs only. Committed = greater of ordered and received. Finance paid = payments matched to those POs.',
     pms_pos_counted: rows.length,
     gross_committed: vat3(committed),
     already_paid_per_finance: vat3(paid),
@@ -2562,7 +2574,7 @@ async function get_open_po_value() {
       : { count: rec.data.length, ...vat3(rec.data.reduce((s, r) => s + num(r.finance_net_paid_excl), 0)),
           note: 'UNKNOWN PO — legacy, unrelated, or a mapping error. EXCLUDED from the figures above; needs review.' },
     caveat: 'Payments made before the Finance sync started are not in the system, so older fully-delivered POs without a Finance record can make net_still_owed look higher than reality.',
-    vat_note: 'PMS figures exclude 15% VAT; payment planning must use incl_vat_zar.'
+    vat_note: 'Matrix figures exclude 15% VAT; payment planning must use incl_vat_zar.'
   };
 }
 
@@ -2603,7 +2615,7 @@ async function get_payables_summary(projectName) {
   return {
     project_filter: projectName || 'all projects',
     pos_counted: rows.length,
-    basis: 'Per PO base, PMS POs only, all values excl. 15% VAT unless shown. Receipt dates are not in this view, so received-not-paid cannot be aged; default term is 30 days after delivery.',
+    basis: 'Per PO base, Matrix POs only, all values excl. 15% VAT unless shown. Receipt dates are not in this view, so received-not-paid cannot be aged; default term is 30 days after delivery.',
     received_not_paid: {
       po_count: rnp.length, ...vat3(sum(rnp, 'received_not_paid_excl')),
       of_which_no_finance_record_at_all: { po_count: noFin.length, ...vat3(sum(noFin, 'received_not_paid_excl')),
@@ -2651,7 +2663,7 @@ async function get_prepaid_limbo() {
     of_which_delivery_date_already_passed: { po_count: late.length,
       ...vat3(late.reduce((s, r) => s + num(r.paid_not_received_excl), 0)) },
     largest: list,
-    note: 'Paid per Finance exceeds goods received per PMS. A deposit before delivery is normal; POs with a passed delivery date are the ones to chase. If paid is well above even the PO commitment, check for a mapping error.'
+    note: 'Paid per Finance exceeds goods received per Matrix. A deposit before delivery is normal; POs with a passed delivery date are the ones to chase. If paid is well above even the PO commitment, check for a mapping error.'
   };
 }
 
@@ -2662,7 +2674,7 @@ async function get_supplier_spend(supplierName) {
   if (supplierName) {
     const t = supplierName.toLowerCase();
     rows = rows.filter(r => (r.supplier || '').toLowerCase().includes(t));
-    if (rows.length === 0) return { error: `No supplier matching "${supplierName}" found on PMS POs.` };
+    if (rows.length === 0) return { error: `No supplier matching "${supplierName}" found on Matrix POs.` };
   }
 
   const m = {};
@@ -2686,7 +2698,7 @@ async function get_supplier_spend(supplierName) {
   const out = {
     filter: supplierName || 'all suppliers (top by committed value)',
     suppliers: list,
-    caveat: 'PMS POs only, aggregated per PO base. Payments before the Finance sync started and non-PMS payments are not included.'
+    caveat: 'Matrix POs only, aggregated per PO base. Payments before the Finance sync started and non-Matrix payments are not included.'
   };
   if (supplierName) {
     out.pos = rows.sort((a, b) => num(b.committed_excl) - num(a.committed_excl)).slice(0, 25).map(r => ({
@@ -2763,7 +2775,7 @@ async function get_receipt_ageing() {
 
   for (const [base, arr] of Object.entries(byBase)) {
     const meta = payMap[base];
-    if (!meta) continue; // not a PMS PO in the payables view
+    if (!meta) continue; // not a Matrix PO in the payables view
     arr.sort((a, b) => a.date.localeCompare(b.date));
     let paid = num(meta.finance_paid_excl);
     const open = [];
@@ -2883,7 +2895,7 @@ async function get_payment_schedule(days = 30) {
     received_not_paid_now: {
       po_count: rnp.length, ...vat3(rnp.reduce((s, r) => s + num(r.received_not_paid_excl), 0)),
       already_scheduled_by_finance: vat3(rnp.reduce((s, r) => s + num(r.finance_pending), 0)),
-      note: 'Goods already received per PMS but not covered by Finance payments. Receipt dates are not available here, so these cannot be dated — Finance decides timing. Some may have been paid before the Finance sync started.'
+      note: 'Goods already received per Matrix but not covered by Finance payments. Receipt dates are not available here, so these cannot be dated — Finance decides timing. Some may have been paid before the Finance sync started.'
     },
     near_term_window: { days, up_to: cutoffStr, line_count: nearTerm.length, ...vat3(tot(nearTerm)) },
     forecast_by_month_future_deliveries: monthList,
@@ -2893,7 +2905,7 @@ async function get_payment_schedule(days = 30) {
     },
     no_committed_date: { line_count: noDate.length, ...vat3(tot(noDate)),
       note: 'Open lines with no committed date — cannot be placed on the forecast.' },
-    vat_note: 'PMS values exclude 15% VAT; payment planning must use incl_vat_zar.'
+    vat_note: 'Matrix values exclude 15% VAT; payment planning must use incl_vat_zar.'
   };
 }
 
@@ -3014,7 +3026,7 @@ async function get_project_financial_summary(project_name) {
       : null,
     breakdown_by_product: Object.values(byProduct),
     caveats: budget === 0
-      ? ['This project has no budget captured in the PMS — remaining budget and % consumed cannot be calculated.']
+      ? ['This project has no budget captured in Matrix — remaining budget and % consumed cannot be calculated.']
       : []
   };
 }
@@ -3044,10 +3056,10 @@ const DATA_SOURCES = {
   po_deliveries:           'Actual deliveries received against POs, with dates',
   supplier_po:             'PO headers/lines with supplier, project, product, po_type',
   suppliers:               'Supplier master list',
-  v_po_payables:           'Per PMS PO: committed, received, outstanding, Finance paid/pending, received-not-paid, paid-not-received (excl VAT)',
+  v_po_payables:           'Per Matrix PO: committed, received, outstanding, Finance paid/pending, received-not-paid, paid-not-received (excl VAT)',
   v_payment_forecast_lines:'Outstanding PO lines with forecast pay date (committed date + 30 days)',
   v_po_line_commitment:    'Per PO line ordered/received/committed value, over-receipt flags, project, product',
-  v_finance_po_reconciliation: 'Finance vs PMS PO reconciliation: paid, pending, difference, outcome, credit notes',
+  v_finance_po_reconciliation: 'Finance vs Matrix PO reconciliation: paid, pending, difference, outcome, credit notes',
   finance_payment_lines:   'Finance payment lines synced from SharePoint',
   // Projects
   projects:                'Projects: name, product, status, budget, target_qty, dates, manager',
