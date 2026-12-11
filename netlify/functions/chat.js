@@ -108,6 +108,10 @@
 //   wording in the rules, tool descriptions and tool results now says Matrix,
 //   and the bot corrects a user who uses the old name (once per conversation).
 //   Wording only - no figure, tool or rule about data changed.
+// 11-12-2026 (e) (Gerhard: "how many XRGL40 have been done on FAT" came back
+//   "could not be read in time"): get_bluecard_answers reads only the columns
+//   it uses instead of whole rows, tries a timed-out read once more, and
+//   falls back to whole rows if a named column is missing. Same answers.
 //   get_cashflow what-if: income_late_for delays the income of ONE contract.
 // ============================================================
 
@@ -4111,11 +4115,25 @@ async function get_bluecard_answers(args) {
   const showAll = a.show_all === true;
 
   const byType = q => (ct ? q.eq('card_type', ct) : q);
+  // 11-12-2026 (e): only the columns this tool uses are read. Reading whole
+  // rows ("*") made the FAT read too heavy for the bot's 3-second database
+  // limit and the answer came back "could not be read in time". If a named
+  // column should not exist the read falls back to whole rows as before, and
+  // a read that was cut off on time is tried once more.
+  const BC_BUILD_COLS = 'id,card_type,launcher_serial,sight_serial,status,contract_name,created_at,completed_at,'
+    + 'operator_number,qa_operator,trolley_number,trolley_position,checks';
+  const BC_RESULT_COLS = 'unit_serial,card_type,item_id,result,remarks,inspected_by,inspected_at';
+  const bcRead = async (table, cols, opts) => {
+    let res = await fetchAll(table, cols, opts);
+    if (res.error && /timeout|57014/i.test(res.error)) res = await fetchAll(table, cols, opts);
+    if (res.error && /does not exist|42703|PGRST204|could not find/i.test(res.error)) res = await fetchAll(table, '*', opts);
+    return res;
+  };
   const [bRes, fRes, pRes] = await Promise.all([
-    fetchAll('weapon_builds', '*', { mod: byType, order: 'id', maxRows: 6000 }),
+    bcRead('weapon_builds', BC_BUILD_COLS, { mod: byType, order: 'id', maxRows: 6000 }),
     // stable paging: one row per unit + item
-    fetchAll('weapon_fat_results', '*', { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 }),
-    fetchAll('weapon_pdi_results', '*', { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 })
+    bcRead('weapon_fat_results', BC_RESULT_COLS, { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 }),
+    bcRead('weapon_pdi_results', BC_RESULT_COLS, { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 })
   ]);
   if (bRes.error) return { error: `Could not read the build cards: ${bRes.error}` };
   const gaps = [];
