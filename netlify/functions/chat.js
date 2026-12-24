@@ -113,6 +113,27 @@
 //   it uses instead of whole rows, tries a timed-out read once more, and
 //   falls back to whole rows if a named column is missing. Same answers.
 //   get_cashflow what-if: income_late_for delays the income of ONE contract.
+// 24-12-2026 (Gerhard: the bot must give the same figures as Matrix, for the
+//   contract that is in production now — the 400 RLL contract is completed):
+//   (a) get_build_progress counts like the Production Progress screen of
+//       01/12/2026 and 15/11/2026 (b): units dispatched to the customer on
+//       the contract (final_dispatches, status Dispatched) count as built,
+//       and so do units still out on an open Work Order (shared lines get no
+//       WO credit). The RLL tools count the dispatched units the same way.
+//   (b) no contract name, target or date is fixed in this file any more: the
+//       RLL tools read the RLL contract in production from Matrix
+//       (projects: name, target_qty, end_date, status) and take an optional
+//       "project" to answer for a named — also a completed — contract.
+//   (c) every paged read reports when it stopped at its row limit, and the
+//       result says so; the reads that were not paged are paged.
+//   (d) a read stopped by the database's 3-second limit is tried once more;
+//       a second stop is reported in plain words with the table's name.
+//   (e) get_receipt_ageing prices each delivery at its OWN PO line
+//       (po_number + line_ref), not at the PO's first line.
+//   (f) an answer cut off at the length limit says so (in the reply and in
+//       the logged answer; the outcome stays "answered").
+//   (g) Production Plan name "RLL37/38 - Indonesia 600" = RLL 600 2027.
+//   Nothing else changed. Read-only as before.
 // ============================================================
 
 const { createClient } = require('@supabase/supabase-js');
@@ -130,8 +151,8 @@ const supabase = createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
 const VAT_RATE = 0.15;
 
 // Business facts used by the tools (stated by Gerhard)
-const PROJECT_400      = '2026 400 RLL';
-const DEADLINE_400     = '2026-11-30';   // 400 RLLs to be delivered by end November 2026
+// 24-12-2026 (b): the RLL contract, its target and its end date are no longer
+// fixed here — rllProject() reads them from Matrix (projects).
 const DEFAULT_PAY_DAYS = 30;             // suppliers paid 30 days after delivery (subject to QC)
 
 const SYSTEM_PROMPT = `You are RippelAI, an internal financial and production
@@ -140,8 +161,8 @@ manufacturer. Your users are Fritz (CEO/MD), Siva (Finance), and Michiel
 (Technical Manager). Currency is always South African Rand (ZAR). The
 system is called Rippel Matrix, or "Matrix" for short.
 
-Product lines: XRGL40, GRN40, and RLL. Projects (e.g. "2026 400 RLL",
-"2026 1100 GRN") group POs and spending — a project is not the same as
+Product lines: XRGL40, GRN40, and RLL. Projects (the exact project names
+as list_projects gives them) group POs and spending — a project is not the same as
 a product line.
 
 CORE GUARDRAIL (applies to every answer):
@@ -206,9 +227,33 @@ TIME LOST AND SUPPLIER PERFORMANCE:
   long things actually took or have waited, not how long they should take.
 
 KEY PROJECT AND DEADLINE:
-- Project "2026 400 RLL": 400 RLL units must be DELIVERED by the end of
-  November 2026 (30 Nov 2026). It is the first project and the template
-  for the others. The tools report days remaining to that deadline.
+- The RLL contract in production is READ FROM MATRIX by the RLL tools
+  (projects: name, target quantity, end date, status) — it is not fixed in
+  these rules. The results of the RLL contract tools named below have a
+  "contract" block: say in the answer which contract it is, its target, its
+  end date and its status, so the reader sees which contract the figures
+  are for. The tools report days remaining to that end date.
+- These tools take an optional "project": get_rll_units_built,
+  get_sub_builds_completed, get_sub_builds_hampering,
+  get_sub_build_priorities, get_project_progress, get_rll_deadline_risk,
+  get_time_lost (for RLL) and get_open_work_orders (project or
+  project_name). get_rll_shortfall and get_grn40_shortfall are STOCK
+  questions (the BOM against stock now): they take no contract and return
+  no contract block. get_time_lost still answers when the contract cannot
+  be decided — then it has no contract block and says why. get_changes
+  names the contract of the latest snapshot; daily snapshots taken before
+  24 Dec 2026 do not record their contract, and the result says so.
+  Leave "project" out for the contract
+  in production. When the user names a contract — also a completed one, or
+  by its Production Plan name (translate it with the plan-name list under
+  BUILD PROGRESS AND THE PRODUCTION PLAN) — pass the Matrix project name.
+  A contract marked Completed is answered as HISTORY: say it is completed,
+  and never present its figures as current work or as a deadline risk.
+- If a tool answers that more than one RLL contract is in production, or
+  that none has a target quantity, give its message and its list and ask
+  which contract is meant — never pick one yourself.
+- If the contract block says no end date is set in Matrix, say exactly that
+  and make no late, deadline-risk or days-remaining statement.
 - FOUR DISTINCT QUESTIONS on the RLL build — keep them separate, each
   has its own tool, never mix finished guns with sub-builds, and answer
   ONLY the question asked:
@@ -221,7 +266,11 @@ KEY PROJECT AND DEADLINE:
      questions 1-3 or for shortages. It reports assembled guns from the
      Production Progress position FIRST (step 1), then the Blue Card serial
      register (step 2), which can include test builds from the tablets —
-     say so if that count is tiny.
+     say so if that count is tiny. Guns already delivered to the customer
+     on the contract count as assembled — say how many are delivered. The
+     register is grouped by the tablets' own Blue Card contract names, which
+     are NOT the Matrix contract names: give them as Blue Card names and
+     never match or add them to a Matrix contract yourself.
   Sub-builds are the BOM sub-assemblies. Questions 1-3 use the same method
   and the same views as the Matrix Production Progress screen (sets of each
   assembly counted recursively: built, buildable from shelf, in process,
@@ -229,14 +278,16 @@ KEY PROJECT AND DEADLINE:
   what the team sees on that screen.
 - For part-level shortages and "will we make the date" use
   get_rll_deadline_risk and get_project_progress; for assembly work still
-  open use get_open_work_orders. These plan against the full 400 target;
+  open use get_open_work_orders. These plan against the contract's full
+  target quantity (read from Matrix);
   sub-assemblies already on the shelf are credited automatically through
   parent coverage. They do not use the gun register.
 - PRIORITISATION ORDER when recommending what to expedite:
   1) parts NOT ordered at all (nothing on order) — the longest lead time
      first; if the known lead time is longer than the days remaining the
      deadline cannot be met for that part without a shortcut;
-  2) parts on order with NO committed date or an ETA AFTER 30 Nov;
+  2) parts on order with NO committed date or an ETA AFTER the contract's
+     end date;
   3) parts on order but only partly covering the need;
   4) parts stuck in Holding Store processes (machining, anodizing,
      external service) — chase the process step, do not raise a new PO;
@@ -425,7 +476,8 @@ BUILD PROGRESS AND THE PRODUCTION PLAN — ALL PROJECTS:
   on the plan; say "no note" when there is none), then this week.
   Progress % on the plan is typed by the planner — it is not measured.
 - Plan names and Matrix project names differ: "RLL37/38 — Indonesia 400" =
-  2026 400 RLL, "XRGL40-2026-2027" = 2026 1100 XRGL, "GRN40 - 2026-2027" =
+  2026 400 RLL, "RLL37/38 - Indonesia 600" = RLL 600 2027,
+  "XRGL40-2026-2027" = 2026 1100 XRGL, "GRN40 - 2026-2027" =
   2026 1100 GRN. Never add projects together.
 
 BLUE CARD — THE ANSWERS ON THE CARDS (tablet build cards, FAT, PDI):
@@ -610,9 +662,11 @@ const TOOLS = [
       + 'waiting, supplier, and how many complete guns the stuck quantity '
       + 'represents. Parts that are short for the build come first. Use for '
       + '"where are we losing time", "what is stuck", "what is holding up the '
-      + 'build", "how long has X been waiting".',
+      + 'build", "how long has X been waiting". For RLL the target and end date '
+      + 'come from the RLL contract in production (read from Matrix).',
     input_schema: { type: 'object', properties: {
       product:  { type: 'string', description: 'RLL, GRN40 or XRGL40. Defaults to RLL.' },
+      project:  { type: 'string', description: 'RLL only, optional: Matrix project name of an RLL contract (or part of it). Leave out for the RLL contract in production.' },
       show_all: { type: 'boolean', description: 'Set true for the full list (cap 60).' }
     }}
   },
@@ -631,12 +685,17 @@ const TOOLS = [
   {
     name: 'get_rll_units_built',
     description: 'QUESTION 4 for the RLL build: how many guns are assembled '
-      + '(from the Production Progress position) and then how many serial '
+      + '(from the Production Progress position; guns already delivered to the '
+      + 'customer on the contract count as assembled) and then how many serial '
       + 'numbers are allocated (from the Blue Card serial register, counts by '
-      + 'status, may include test builds). Call ONLY when asked about '
+      + 'status per Blue Card contract name, may include test builds). For the '
+      + 'RLL contract in production (read from Matrix: name, target, end date) '
+      + 'or a named one. Call ONLY when asked about '
       + 'finished/assembled guns or serial allocation — never for '
       + 'sub-builds, shortages or priorities.',
-    input_schema: { type: 'object', properties: {} }
+    input_schema: { type: 'object', properties: {
+      project: { type: 'string', description: 'Optional Matrix project name of an RLL contract (or part of it). Leave out for the RLL contract in production. A completed contract may be named — it is answered as history.' }
+    }}
   },
   {
     name: 'get_sub_builds_completed',
@@ -645,8 +704,11 @@ const TOOLS = [
       + 'quantity still needed. Lists complete, partly done, in a Holding '
       + 'Store process, and not started. Use for "how many sub builds are '
       + 'done / which are completed". This is about SUB-ASSEMBLIES, not '
-      + 'finished guns (use get_rll_units_built for guns). Same method as the Matrix Production Progress screen.',
-    input_schema: { type: 'object', properties: {} }
+      + 'finished guns (use get_rll_units_built for guns). Same method as the Matrix Production Progress screen. '
+      + 'For the RLL contract in production (read from Matrix: name, target, end date) or a named one.',
+    input_schema: { type: 'object', properties: {
+      project: { type: 'string', description: 'Optional Matrix project name of an RLL contract (or part of it). Leave out for the RLL contract in production. A completed contract may be named — it is answered as history.' }
+    }}
   },
   {
     name: 'get_sub_builds_hampering',
@@ -654,8 +716,11 @@ const TOOLS = [
       + 'are being held up, and by exactly what (parts not ordered, partly '
       + 'ordered, on order with a late or missing date, or a sub-assembly '
       + 'that is itself short). Use for "what is hampering/blocking the '
-      + 'build process".',
-    input_schema: { type: 'object', properties: {} }
+      + 'build process". For the RLL contract in production (read from Matrix: '
+      + 'name, target, end date) or a named one.',
+    input_schema: { type: 'object', properties: {
+      project: { type: 'string', description: 'Optional Matrix project name of an RLL contract (or part of it). Leave out for the RLL contract in production. A completed contract may be named — it is answered as history.' }
+    }}
   },
   {
     name: 'get_sub_build_priorities',
@@ -663,29 +728,39 @@ const TOOLS = [
       + 'prioritise to speed up the whole build, in order: unblock first '
       + '(order now), then chase dates, then sub-builds that can be started '
       + 'right now from stock. Use for "what is the priority to enhance/'
-      + 'expedite the process".',
-    input_schema: { type: 'object', properties: {} }
+      + 'expedite the process". For the RLL contract in production (read from '
+      + 'Matrix: name, target, end date) or a named one.',
+    input_schema: { type: 'object', properties: {
+      project: { type: 'string', description: 'Optional Matrix project name of an RLL contract (or part of it). Leave out for the RLL contract in production. A completed contract may be named — it is answered as history.' }
+    }}
   },
   {
     name: 'get_project_progress',
-    description: 'Material coverage for the 2026 400 RLL build per BOM line: '
+    description: 'Material coverage per BOM line for the RLL contract in '
+      + 'production (read from Matrix: name, target, end date) or a named one: '
       + 'how much of the total need is ready, in Holding Store WIP, on order '
       + 'or still a gap, with the worst lines listed. This is material '
       + 'coverage, NOT a % complete of finished guns. Use for "how far are '
-      + 'we" and "what is still short" questions on the 400 RLL project.',
-    input_schema: { type: 'object', properties: {} }
+      + 'we" and "what is still short" questions on the RLL contract.',
+    input_schema: { type: 'object', properties: {
+      project: { type: 'string', description: 'Optional Matrix project name of an RLL contract (or part of it). Leave out for the RLL contract in production. A completed contract may be named — it is answered as history.' }
+    }}
   },
   {
     name: 'get_rll_deadline_risk',
-    description: 'Deadline-risk view for the RLL build against 30 Nov 2026: '
+    description: 'Deadline-risk view for the RLL contract in production (read '
+      + 'from Matrix: name, target, end date) or a named one, against that '
+      + 'contract\'s end date: '
       + 'parts NOT ordered (with known lead time vs days remaining), parts '
       + 'on order with no committed date or an ETA after the deadline, '
       + 'partially ordered parts, and parts stuck in Holding Store '
       + 'processes. Use for "what must be prioritised/expedited", "will we '
       + 'make the date" and "what processes are outstanding". qty defaults '
-      + 'to the full project target (400).',
+      + 'to the contract\'s full target quantity. With no end date in Matrix '
+      + 'the lists are given without any deadline judgement.',
     input_schema: { type: 'object', properties: {
-      qty: { type: 'integer', description: 'RLL units to plan for. Defaults to the project target (400).' },
+      qty: { type: 'integer', description: 'RLL units to plan for. Defaults to the contract\'s target quantity in Matrix.' },
+      project: { type: 'string', description: 'Optional Matrix project name of an RLL contract (or part of it). Leave out for the RLL contract in production. A completed contract may be named — it is answered as history.' },
       show_all: { type: 'boolean', description: 'Set true when the person asks for all rows / the rest / the full list. Raises the per-list cap from 20-25 to 60.' }
     }}
   },
@@ -696,7 +771,8 @@ const TOOLS = [
       + 'suppliers). Use for "what processes still need to be done" and '
       + 'assembly-status questions.',
     input_schema: { type: 'object', properties: {
-      project_name: { type: 'string', description: 'Project name. Defaults to "2026 400 RLL".' }
+      project_name: { type: 'string', description: 'Project name. Defaults to the RLL contract in production (read from Matrix).' },
+      project: { type: 'string', description: 'The same as project_name (either one may be used).' }
     }}
   },
   {
@@ -793,7 +869,7 @@ const TOOLS = [
     input_schema: { type: 'object', properties: {
       project_name: {
         type: 'string',
-        description: 'Exact project name/code as used in Matrix, e.g. "2026 400 RLL", "2026 1100 GRN". Required.'
+        description: 'Exact project name/code as used in Matrix — the exact project name as list_projects gives it. Required.'
       }
     }, required: ['project_name'] }
   },
@@ -905,7 +981,7 @@ const TOOLS = [
       + '(built / buildable now / in process / on order / no cover) and the parts still to source. '
       + 'Material position, not build time. Use for XRGL40 and GRN40 progress, and for the screen\'s figures on RLL.',
     input_schema: { type: 'object', properties: {
-      project:  { type: 'string', description: 'Matrix project, e.g. 2026 1100 XRGL, 2026 1100 GRN, 2026 400 RLL — or just XRGL / GRN / RLL.' },
+      project:  { type: 'string', description: 'Matrix project — the exact project name as list_projects gives it — or just XRGL / GRN / RLL.' },
       show_all: { type: 'boolean', description: 'List up to 200 assemblies / parts instead of 15.' }
     }, required: ['project'] }
   },
@@ -947,12 +1023,41 @@ const TOOLS = [
 
 // Short-lived cache (warm function instances only) so the same heavy view is
 // not queried several times inside one conversation.
+// 24-12-2026 (c): read notes. A read that was cut at its row limit (or a side
+// read that failed) writes one plain line here; runTool() puts the lines in
+// the tool result's gaps, so no tool can leave a cut list unmentioned. The
+// store belongs to ONE tool call (tools of one round run side by side).
+const { AsyncLocalStorage } = require('async_hooks');
+const _readNotes = new AsyncLocalStorage();
+function noteRead(text) {
+  const s = _readNotes.getStore();
+  if (s && text && !s.includes(text)) s.push(text);
+}
+
 const _cache = new Map();
+// 24-12-2026 (fourth pass, T1): callers that ask for the same key while it is
+// still being loaded share that ONE load (its promise) instead of each
+// reading the database again — five RLL tools in one round make one set of
+// reads. Every caller, also one that joined a load already under way, gets
+// the load's read notes in its OWN tool result. A load that fails (throws, or
+// returns an error) is never kept.
+const _loading = new Map();
 async function cached(key, ttlMs, loader) {
   const hit = _cache.get(key);
-  if (hit && Date.now() - hit.t < ttlMs) return hit.v;
-  const v = await loader();
-  if (!v || !v.error) _cache.set(key, { t: Date.now(), v });
+  if (hit && Date.now() - hit.t < ttlMs) { for (const n of hit.notes || []) noteRead(n); return hit.v; }
+  let p = _loading.get(key);
+  if (!p) {
+    // 24-12-2026 (c): the read notes of a cached read are kept with it, so a
+    // later answer from the cache still says the list was cut
+    const notes = [];
+    p = Promise.resolve(_readNotes.run(notes, loader)).then(v => {
+      if (!v || !v.error) _cache.set(key, { t: Date.now(), v, notes });
+      return { v, notes };
+    }).finally(() => { if (_loading.get(key) === p) _loading.delete(key); });
+    _loading.set(key, p);
+  }
+  const { v, notes } = await p;
+  for (const n of notes) noteRead(n);
   return v;
 }
 
@@ -966,19 +1071,57 @@ function vat3(excl) {
   return { excl_vat_zar: r2(e), vat_zar: r2(e * VAT_RATE), incl_vat_zar: r2(e * (1 + VAT_RATE)) };
 }
 
+// 24-12-2026 (d): the bot reads with the anon key, and on LIVE that role is
+// stopped by the database after 3 seconds (Postgres 57014 / "... timeout").
+// A read stopped that way is tried ONCE more; if it is stopped again the
+// error says so in plain words and names the table / view. No other error is
+// retried. makeQuery must build a NEW query each time it is called.
+const isDbTimeout = e => !!e && (String(e.code || '') === '57014' || /timeout/i.test(String(e.message || '')));
+const dbTimeoutText = what => `The database stopped the read of ${what} at its 3-second limit (tried twice) — it was not read.`;
+async function dbRead(what, makeQuery) {
+  let res = await makeQuery();
+  if (res && res.error && isDbTimeout(res.error)) res = await makeQuery();
+  if (res && res.error && isDbTimeout(res.error))
+    return { ...res, data: null, error: { ...res.error, message: dbTimeoutText(what), db_timeout: true } };
+  return res;
+}
+
 // Supabase returns max ~1000 rows per request — page through everything.
+// 24-12-2026 (c): a read that stops at maxRows with more rows still to come
+// returns capped: true (callers that only use .data / .error are unchanged)
+// and writes a read note, so the result of the tool says the list was cut.
+// 24-12-2026 (d): each page goes through dbRead (3-second limit).
 async function fetchAll(table, cols, opts = {}) {
   const out = [];
   const size = 1000;
   const maxRows = opts.maxRows || 50000;
-  for (let from = 0; from < maxRows; from += size) {
-    let q = supabase.from(table).select(cols).range(from, from + size - 1);
-    if (opts.order) q = q.order(opts.order, { ascending: true });
-    if (opts.mod)   q = opts.mod(q);
-    const { data, error } = await q;
-    if (error) return { error: `Query on ${table} failed: ${error.message}` };
+  let capped = false;
+  for (let from = 0; ; from += size) {
+    if (from >= maxRows) {
+      // the last page was full: is there at least one more row?
+      const more = await dbRead(table, () => {
+        let q = supabase.from(table).select(cols).range(from, from);
+        if (opts.order) q = q.order(opts.order, { ascending: true });
+        if (opts.mod)   q = opts.mod(q);
+        return q;
+      });
+      // (a check that fails is treated as "more" — never as complete)
+      capped = !more || !!more.error || !!(more.data && more.data.length);
+      break;
+    }
+    const { data, error } = await dbRead(table, () => {
+      let q = supabase.from(table).select(cols).range(from, from + size - 1);
+      if (opts.order) q = q.order(opts.order, { ascending: true });
+      if (opts.mod)   q = opts.mod(q);
+      return q;
+    });
+    if (error) return { error: error.db_timeout ? error.message : `Query on ${table} failed: ${error.message}` };
     out.push(...data);
     if (data.length < size) break;
+  }
+  if (capped) {
+    noteRead(`Only the first ${out.length} rows of ${table} were read (the bot's row limit for this read) — there are more rows, so figures and lists from it are incomplete.`);
+    return { data: out, capped: true };
   }
   return { data: out };
 }
@@ -993,6 +1136,142 @@ function daysUntil(isoDate) {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const d = new Date(isoDate + 'T00:00:00');
   return Math.round((d - today) / 86400000);
+}
+
+// ── 24-12-2026 (b): the RLL contract the RLL tools answer for ───────────────
+// Read from Matrix (projects, product RLL) — never fixed in this file.
+//   with a name: the RLL contract whose project_name fits it (exact, else
+//     contains; case does not matter). A Completed contract may be named: the
+//     result then says it is history.
+//   without:     the RLL contracts that are not Completed and have a target
+//     quantity. Exactly one -> that one. More than one, or none -> an error
+//     object that says so and lists what can be asked for.
+// target = projects.target_qty; deadline = projects.end_date (null when no end
+// date is set: then NO deadline / days-remaining / late judgement is made).
+// Returns { error, ... } or { name, target, deadline, completed, row, contract }.
+const NO_END_DATE_NOTE = 'No end date is set in Matrix for this contract — no deadline, days-remaining or late judgement is made.';
+const isCompletedStatus = v => String(v || '').trim().toLowerCase() === 'completed';
+async function rllProject(arg, opts = {}) {
+  const needTarget = opts.needTarget !== false;
+  const res = await cached('rll_projects', 45000, () => fetchAll('projects',
+    'id, project_name, product, status, target_qty, start_date, end_date', { order: 'id', mod: q => q.eq('product', 'RLL') }));
+  if (res.error) return { error: `Could not read the RLL contracts from Matrix (projects): ${res.error}` };
+  const all = res.data || [];
+  const day = v => v ? String(v).slice(0, 10) : null;
+  const brief = x => ({ project: x.project_name, status: x.status || null,
+    target_qty: num(x.target_qty) > 0 ? num(x.target_qty) : null, end_date: day(x.end_date) });
+  const nm = x => String(x.project_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const q = String(arg || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  let p, chosen;
+  if (q && q !== 'rll') {
+    let hit = all.filter(x => nm(x) === q);
+    if (!hit.length) hit = all.filter(x => nm(x).includes(q));
+    if (!hit.length) return { error: `No RLL contract in Matrix has a name that fits "${arg}" — say which one.`,
+      rll_contracts_in_matrix: all.map(brief) };
+    if (hit.length > 1) return { error: `More than one RLL contract in Matrix fits "${arg}" — say which one.`,
+      rll_contracts_that_fit: hit.map(brief) };
+    p = hit[0]; chosen = 'named in the question';
+  } else {
+    const active = all.filter(x => !isCompletedStatus(x.status) && num(x.target_qty) > 0);
+    if (active.length > 1) return { error: 'More than one RLL contract is in production in Matrix (not Completed, with a target quantity) — say which one.',
+      rll_contracts_in_production: active.map(brief) };
+    if (!active.length) return { error: 'No active RLL contract has a target quantity set in Matrix (the target is set on the Production Progress screen). A completed RLL contract can be asked for by name.',
+      completed_rll_contracts: all.filter(x => isCompletedStatus(x.status)).map(brief) };
+    p = active[0]; chosen = 'the only RLL contract in production in Matrix (not Completed, target quantity set)';
+  }
+  const name = p.project_name;
+  const target = num(p.target_qty) > 0 ? num(p.target_qty) : 0;
+  const deadline = day(p.end_date);
+  const completed = isCompletedStatus(p.status);
+  const contract = { name, product: p.product || 'RLL', status: p.status || null, target_qty: target || null,
+    start_date: day(p.start_date), end_date: deadline, chosen };
+  if (!deadline) contract.end_date_note = NO_END_DATE_NOTE;
+  if (completed) contract.history_note = 'This contract is marked Completed in Matrix — these figures are HISTORY for a finished contract, not work in progress.';
+  if (needTarget && !target) return { error: `RLL contract "${name}" has no target quantity set in Matrix (the target is set on the Production Progress screen), so its build position cannot be counted.`, contract };
+  return { name, target, deadline, completed, row: p, contract };
+}
+// days to the contract's end date — null when Matrix holds no end date
+const rllDaysLeft = c => (c && c.deadline) ? daysUntil(c.deadline) : null;
+
+// ── 24-12-2026 (a): what the Production Progress screen adds to the stock ───
+// Ported from frm_production_progress.py (_delivered_qty, _wo_out_map) and
+// db_manager.get_open_wo_out. The screen swallows a failed read and counts as
+// before; the bot counts as before AND says so (the caller puts .error in its
+// gaps). The screen asks for limit 5000 / 2000 / 5000; the bot pages.
+
+// 01/12/2026: finished units already dispatched to the customer on this
+// contract (final_dispatches, status Dispatched — reversed rows not counted).
+async function deliveredQty(projectName) {
+  if (!projectName) return { qty: 0 };
+  const res = await fetchAll('final_dispatches', 'qty, status', { order: 'id',
+    mod: q => q.eq('project_name', projectName).eq('status', 'Dispatched') });
+  if (res.error) return { qty: 0, error: res.error };
+  return { qty: Math.max(res.data.reduce((t, r) => t + num(r.qty), 0), 0), capped: res.capped || undefined };
+}
+
+// db_manager.WO_OPEN_STATUSES (09/10/2026)
+const WO_OPEN_STATUSES = ['Issued', 'Short Issue', 'Confirmed', 'In Build', 'Partially Complete'];
+// Python round(): halves go to the even number
+const pyRound = v => { const f = Math.floor(v), d = v - f; return d > 0.5 ? f + 1 : d < 0.5 ? f : (f % 2 === 0 ? f : f + 1); };
+
+// 15/11/2026 (b): Map of "C|component_id" or "P|ITEM NAME|CODE" -> qty still
+// out on open Work Orders of this product (db_manager.get_open_wo_out, then
+// _wo_out_map). still out = qty issued - qty built x (line qty_required / WO
+// qty_to_build), never below 0, rounded; only lines with something issued and
+// a stock item. A WO with no product counts for every product.
+// -> { map } or { map: empty, error }
+// 24-12-2026 (fourth pass, T1): one load per product, shared by the tools of
+// one round and kept as long as the RLL model (45 s). A failed read is not kept.
+function woOutMap(product) {
+  return cached('wo_out|' + String(product || '').trim().toUpperCase(), 45000, () => woOutMapUncached(product));
+}
+async function woOutMapUncached(product) {
+  const empty = new Map();
+  const wos = await fetchAll('work_orders', 'wo_number, status, assembly_id, assembly_name, product, qty_to_build, qty_built, issued_at, issued_by',
+    { order: 'id', mod: q => q.in('status', WO_OPEN_STATUSES) });
+  if (wos.error) return { map: empty, error: wos.error };
+  const byNum = new Map();
+  for (const w of wos.data) if (w.wo_number) byNum.set(w.wo_number, w);
+  if (!wos.data.length) return { map: empty };
+  const nums = [...byNum.keys()];
+  const lines = [];
+  for (let i = 0; i < nums.length; i += 200) {
+    const part = await fetchAll('work_order_lines', 'wo_number, stock_item_id, item_name, qty_required, qty_issued',
+      { order: 'id', mod: q => q.in('wo_number', nums.slice(i, i + 200)) });
+    if (part.error) return { map: empty, error: part.error };
+    lines.push(...part.data);
+  }
+  const prod = String(product || '').trim().toUpperCase();
+  const rows = [];
+  for (const l of lines) {
+    const w = byNum.get(l.wo_number);
+    if (!w || !l.stock_item_id) continue;
+    const issued = num(l.qty_issued);
+    if (issued <= 0) continue;
+    const toBuild = num(w.qty_to_build), built = num(w.qty_built);
+    const per = toBuild ? num(l.qty_required) / toBuild : 0;
+    const still = Math.max(issued - built * per, 0);
+    if (still <= 0) continue;
+    const wp = String(w.product || '').trim();
+    if (prod && wp && wp.toUpperCase() !== prod) continue;          // _wo_out_map: this product, or a WO with no product
+    rows.push({ stock_item_id: l.stock_item_id, still_out: pyRound(still) });
+  }
+  const ids = [...new Set(rows.map(r => r.stock_item_id))].sort((x, y) => (x > y) - (x < y));
+  const si = new Map();
+  for (let i = 0; i < ids.length; i += 200) {
+    const part = await fetchAll('stock_items', 'id, component_id, item_name, stock_code', { order: 'id', mod: q => q.in('id', ids.slice(i, i + 200)) });
+    if (part.error) return { map: empty, error: part.error };
+    for (const s of part.data) si.set(s.id, s);
+  }
+  const map = new Map();
+  for (const r of rows) {
+    const s = si.get(r.stock_item_id);
+    if (!s) continue;
+    const cid = String(s.component_id || '').trim();
+    const key = cid ? `C|${cid}` : `P|${String(s.item_name || '').trim().toUpperCase()}|${String(s.stock_code || '').trim().toUpperCase()}`;
+    map.set(key, (map.get(key) || 0) + num(r.still_out));
+  }
+  return { map };
 }
 
 // ── Shared BOM shortfall logic ──────────────────────────────────────────────
@@ -1076,9 +1355,11 @@ function buildShortfallResult(allRows, qty, needCol) {
 }
 
 async function getCrossStoreMap() {
-  const { data } = await supabase
-    .from('stock_items').select('stock_code, stock_qty, storeroom')
-    .in('storeroom', ['XRGL Store', 'GRN40 Store', 'RLL Legacy Store']).gt('stock_qty', 0);
+  // 24-12-2026 (c): paged (was one unpaged read whose failure was silent)
+  const res = await fetchAll('stock_items', 'stock_code, stock_qty, storeroom', { order: 'id',
+    mod: q => q.in('storeroom', ['XRGL Store', 'GRN40 Store', 'RLL Legacy Store']).gt('stock_qty', 0) });
+  if (res.error) noteRead(`Stock in the other product stores could not be read (${res.error}) — other_store_stock is missing from this answer.`);
+  const data = res.data;
   const map = {};
   for (const row of (data || [])) {
     const code = row.stock_code ? row.stock_code.split('_')[0] : '';
@@ -1093,15 +1374,44 @@ const RLL_READINESS_COLS =
   + 'on_order_qty, supplier_earliest_eta, need_for_1_rll, req_per_unit, '
   + 'shortfall, build_status, is_assembly_group, depth, stock_item_id, link_type';
 
+// 24-12-2026 (c): the readiness views and the lead times are read in pages.
+// A view has no id, so its pages are ordered by stock_code, then item_name,
+// then dependant_code (columns of the view); part_lead_times by its id.
+const READINESS_ORDER = q => q.order('stock_code').order('item_name').order('dependant_code');
+// 24-12-2026 (third pass, F4): pages need an order that cannot tie, or a row
+// can come twice or not at all. Only columns that are known are used:
+// the progress views by project, parent, name, code and component id;
+// build_dependencies by its sequence and the two components of the rule.
+const PROGRESS_ORDER = q => q.order('project_name').order('dependant_code').order('item_name').order('stock_code').order('component_id');
+const DEPS_ORDER = q => q.order('sequence_no').order('component_id').order('depends_on_component_id');
+// The views themselves give SHORT lines first, then the largest shortfall,
+// CONTAINER rows last. Lists made from them (the shortages, the first rows of
+// the deadline-risk lists) follow the row order, so that order is put back
+// after the paged read.
+const READINESS_RANK = r => r.build_status === 'SHORT' ? 0 : (r.build_status === 'CONTAINER' ? 2 : 1);
+const readinessSorted = res => {
+  if (!res || res.error || !res.data) return res;
+  const sf = r => (r.shortfall === null || r.shortfall === undefined) ? null : num(r.shortfall);
+  res.data = res.data.slice().sort((a, b) => (READINESS_RANK(a) - READINESS_RANK(b))
+    || ((sf(a) === null) - (sf(b) === null)) || ((sf(b) || 0) - (sf(a) || 0)));
+  return res;
+};
+const loadRllReadiness = () => cached('rll_readiness', 45000, async () => readinessSorted(await fetchAll('v_rll_build_readiness', RLL_READINESS_COLS, { mod: READINESS_ORDER })));
+async function loadLeadTimes() {
+  const res = await fetchAll('part_lead_times', 'stock_code, item_name, supplier, lead_days', { order: 'id' });
+  if (res.error) noteRead(`Part lead times could not be read (${res.error}) — lead times are missing from this answer.`);
+  return res;
+}
+
 // ── Stock tools ──────────────────────────────────────────────────────────────
 
 async function get_rll_shortfall(qty = 1) {
   const [{ data: allRows, error }, crossStoreMap, ltRes] = await Promise.all([
-    cached('rll_readiness', 45000, async () => supabase.from('v_rll_build_readiness').select(RLL_READINESS_COLS)),
+    loadRllReadiness(),
     getCrossStoreMap(),
-    supabase.from('part_lead_times').select('stock_code, supplier, lead_days').limit(5000)
+    loadLeadTimes()
   ]);
-  if (error) return { error: `Query failed: ${error.message}` };
+  if (error) return { error };
   const leadMap = {};
   for (const l of (ltRes.data || [])) if (l.stock_code) leadMap[l.stock_code] = l;
 
@@ -1125,13 +1435,13 @@ async function get_rll_shortfall(qty = 1) {
 }
 
 async function get_grn40_shortfall(qty = 1) {
-  const { data: allRows, error } = await supabase
-    .from('v_grn40_build_readiness')
-    .select('component_id, dependant_code, item_name, stock_code, storeroom, '
+  // 24-12-2026 (c): paged (order: see READINESS_ORDER)
+  const { data: allRows, error } = readinessSorted(await fetchAll('v_grn40_build_readiness',
+    'component_id, dependant_code, item_name, stock_code, storeroom, '
           + 'available_qty, wo_committed_qty, so_committed_qty, holding_qty, '
           + 'on_order_qty, supplier_earliest_eta, need_for_1_grn40, req_per_unit, '
-          + 'shortfall, build_status, is_assembly_group');
-  if (error) return { error: `Query failed: ${error.message}` };
+          + 'shortfall, build_status, is_assembly_group', { mod: READINESS_ORDER }));
+  if (error) return { error };
   const shortages = buildShortfallResult(allRows, qty, 'need_for_1_grn40');
   return { product: 'GRN40', build_qty: qty, total_shortages: shortages.length, shortages };
 }
@@ -1182,9 +1492,9 @@ async function get_unit_component_cost(productArg, showAll, assemblyArg, qtyArg)
 
   const [si, bi, pl, sp, cp] = await Promise.all([
     fetchAll('stock_items', '*', { order: 'id' }),
-    fetchAll('build_items', 'assembly_id, component_id, qty_required', { order: 'assembly_id' }),
+    fetchAll('build_items', 'assembly_id, component_id, qty_required', { order: 'assembly_id', mod: q => q.order('component_id') }),   // 24-12-2026 (F4): second key
     fetchAll('po_lines', '*', { order: 'id' }),
-    fetchAll('supplier_po', 'po_number, product', { order: 'po_number' }),
+    fetchAll('supplier_po', 'po_number, product', { order: 'po_number', mod: q => q.order('id') }),   // 24-12-2026 (F4): id as the last key
     fetchAll('component_pricing', 'id, item_name, stock_item_id, stock_code, unit_price, price_date, supplier, notes',
       { order: 'id', mod: q => q.gt('unit_price', 0) })
   ]);
@@ -1518,7 +1828,7 @@ async function loadTimeData() {
   return cached('time_data', 45000, async () => {
     const [pl, sp, del, rej, so] = await Promise.all([
       fetchAll('po_lines', 'id, po_number, line_ref, internal_part_no, description, qty_ordered, qty_received, committed_date, line_status, closed_date, written_off_date, stock_item_id', { order: 'id' }),
-      fetchAll('supplier_po', 'po_number, supplier, product, committed_date, revised_date', { order: 'po_number' }),
+      fetchAll('supplier_po', 'po_number, supplier, product, committed_date, revised_date', { order: 'po_number', mod: q => q.order('id') }),   // 24-12-2026 (F4): id as the last key
       fetchAll('po_deliveries', 'id, po_number, line_ref, stock_item_id, delivery_date, qty_delivered, qty_passed_qc, qty_rejected, qc_status, qc_completed_at', { order: 'id' }),
       fetchAll('rejection_tracking', '*', { order: 'id' }),
       fetchAll('service_orders', '*', { order: 'id' })
@@ -1663,7 +1973,7 @@ async function get_supplier_performance(supplierArg, daysBackArg, showAll) {
   };
 }
 
-async function get_time_lost(productArg, showAll) {
+async function get_time_lost(productArg, showAll, projectArg) {
   const p = String(productArg || 'RLL').toUpperCase().replace(/\s+/g, '');
   const product = p === 'GRN' ? 'GRN40' : (p === 'XRGL' ? 'XRGL40' : p);
   const view = product === 'RLL' ? { v: 'v_rll_build_readiness', need: 'need_for_1_rll' }
@@ -1682,12 +1992,17 @@ async function get_time_lost(productArg, showAll) {
   const perGun = new Map(), shortNow = new Set(), availBy = new Map();
   let bomNote = null;
   let target = null;
+  // 24-12-2026 (b): the RLL contract (target, end date) is read from Matrix.
+  // If it cannot be decided the stuck list is still given, without
+  // part_short_now and without a deadline, and the result says why.
+  let contract = null, contractNote = null;
   if (product === 'RLL') {
-    const pr = await supabase.from('projects').select('target_qty').eq('project_name', PROJECT_400).limit(1);
-    target = targetFromProject(pr);
+    const c = await rllProject(projectArg);
+    if (c.error) contractNote = `RLL contract not decided — part_short_now and the deadline are left out: ${c.error}`;
+    else { contract = c; target = c.target; }
   }
   if (view) {
-    const bom = await fetchAll(view.v, `stock_code, item_name, available_qty, holding_qty, on_order_qty, build_status, ${view.need}${product === 'RLL' ? ', stock_item_id' : ''}`, { order: 'stock_code' });
+    const bom = await fetchAll(view.v, `stock_code, item_name, available_qty, holding_qty, on_order_qty, build_status, ${view.need}${product === 'RLL' ? ', stock_item_id' : ''}`, { mod: READINESS_ORDER });   // 24-12-2026 (F4): stock_code, item_name, dependant_code
     if (bom.error) bomNote = `BOM view could not be read (${bom.error}); guns figure not available.`;
     else for (const r of bom.data) {
       if (r.build_status === 'CONTAINER') continue;
@@ -1755,7 +2070,7 @@ async function get_time_lost(productArg, showAll) {
     const lastIn = new Map();
     for (let i = 0; i < ids.length; i += 200) {
       const mv = await fetchAll('component_movements', 'stock_item_id, movement_date, direction', { order: 'stock_item_id',
-        mod: q => q.in('stock_item_id', ids.slice(i, i + 200)) });
+        mod: q => q.in('stock_item_id', ids.slice(i, i + 200)).order('id') });   // 24-12-2026 (F4): id as the last key
       if (mv.error) { holdNote = `Movement history could not be read (${mv.error}).`; break; }
       for (const m of mv.data) {
         if (!/^(IN|RETURN)/i.test(String(m.direction || ''))) continue;
@@ -1782,15 +2097,17 @@ async function get_time_lost(productArg, showAll) {
   const cap = showAll ? 60 : 20;
   return {
     product, as_at: today,
-    deadline: product === 'RLL' ? DEADLINE_400 : undefined,
-    days_to_deadline: product === 'RLL' ? daysUntil(DEADLINE_400) : undefined,
+    contract: contract ? contract.contract : undefined,
+    deadline: contract ? contract.deadline : undefined,
+    days_to_deadline: contract && contract.deadline ? daysUntil(contract.deadline) : undefined,
     summary_by_type: byKind,
     shown: Math.min(items.length, cap), total: items.length,
     stuck_items: items.slice(0, cap),
     ranking: 'Parts that are short for the build right now come first, then the most guns held, then the longest wait.',
     notes: [
       'guns_held = quantity stuck ÷ quantity per finished unit from the BOM — the number of complete guns that quantity represents.',
-      target ? `part_short_now = shelf stock of that part is below what ${target} guns need (${PROJECT_400} target).` : 'part_short_now is only worked out for the RLL (project target known).',
+      target ? `part_short_now = shelf stock of that part is below what ${target} guns need (${contract.name} target).` : 'part_short_now is only worked out for the RLL (project target known).',
+      contractNote,
       'In Holding Store: days since the row was last booked in (a lower bound — part of the quantity may have waited longer).',
       'Overdue from supplier: days past the committed date (PO line, else PO header revised/committed date).',
       bomNote, holdNote
@@ -1805,7 +2122,11 @@ async function get_time_lost(productArg, showAll) {
 // compares two of those rows. Nothing is estimated: a figure a tool could not
 // produce is stored as null and reported as missing.
 
-async function buildSnapshot(product) {
+// 24-12-2026 (b): the RLL figures are those of the RLL contract in production
+// (or of the contract named in the Admin call: {mode:"snapshot", project}).
+// Its name is kept in figures.contract so get_changes can say when two
+// snapshots are of different contracts.
+async function buildSnapshot(product, project) {
   const p = (product || 'RLL').toUpperCase();
   const fig = {}, gaps = [];
   const take = (label, fn) => fn().catch(e => ({ error: e.message })).then(r => {
@@ -1813,14 +2134,15 @@ async function buildSnapshot(product) {
     return r || {};
   });
   const [built, subs, risk, lost, sup] = await Promise.all([
-    p === 'RLL' ? take('units built', () => get_rll_units_built()) : Promise.resolve({}),
-    p === 'RLL' ? take('sub-builds', () => get_sub_builds_completed()) : Promise.resolve({}),
-    p === 'RLL' ? take('deadline risk', () => get_rll_deadline_risk()) : Promise.resolve({}),
-    take('time lost', () => get_time_lost(p, true)),
+    p === 'RLL' ? take('units built', () => get_rll_units_built(project)) : Promise.resolve({}),
+    p === 'RLL' ? take('sub-builds', () => get_sub_builds_completed(project)) : Promise.resolve({}),
+    p === 'RLL' ? take('deadline risk', () => get_rll_deadline_risk(undefined, false, project)) : Promise.resolve({}),
+    take('time lost', () => get_time_lost(p, true, project)),
     take('supplier performance', () => get_supplier_performance(null, 30, true))
   ]);
   const st = (built.step_1_assembled_per_production_progress) || {};
   if (st.error) gaps.push(`units built: ${st.error}`);
+  if (p === 'RLL') fig.contract = (built.contract && built.contract.name) || (subs.contract && subs.contract.name) || null;
   fig.guns_assembled = st.guns_assembled_in_stock ?? null;
   fig.buildable_now = st.buildable_now_from_shelf_stock ?? null;
   fig.secured_incl_process_and_on_order = st.secured_incl_process_and_on_order ?? null;
@@ -1850,8 +2172,11 @@ async function buildSnapshot(product) {
   return { product: p, figures: fig, stuck_items: stuck, gaps };
 }
 
-async function saveSnapshot(product) {
-  const snap = await buildSnapshot(product);
+async function saveSnapshot(product, project) {
+  // 24-12-2026 (c): read notes (a list cut at its row limit) go into the gaps
+  const notes = [];
+  const snap = await _readNotes.run(notes, () => buildSnapshot(product, project));
+  for (const n of notes) if (!snap.gaps.includes(n)) snap.gaps.push(n);
   const today = todaySA();
   const row = { snapshot_date: today, product: snap.product, figures: snap.figures,
     stuck_items: snap.stuck_items, gaps: snap.gaps, taken_at: new Date().toISOString() };
@@ -1889,7 +2214,14 @@ async function get_changes(productArg, daysBackArg) {
     latest_snapshot: latest.snapshot_date };
 
   const a = prev.figures || {}, b = latest.figures || {};
-  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])];
+  // 24-12-2026 (b): figures.contract is the name of the RLL contract the
+  // snapshot was taken for — text, not a figure to compare.
+  const keys = [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(k => k !== 'contract');
+  const contractNote = (a.contract || b.contract)
+    ? (a.contract && b.contract && a.contract !== b.contract
+        ? `The two snapshots are of DIFFERENT contracts (${a.contract} then, ${b.contract} now) — the changes below compare two contracts, not progress on one.`
+        : (!a.contract || !b.contract ? `One of the two snapshots does not record its contract (${a.contract || 'not recorded'} then, ${b.contract || 'not recorded'} now) — they may be of different contracts.` : undefined))
+    : undefined;
   const changes = [], unchanged = [], missing = [];
   for (const k of keys) {
     const was = a[k], now = b[k];
@@ -1908,6 +2240,7 @@ async function get_changes(productArg, daysBackArg) {
   const cleared = [...before.values()].filter(i => !after.has(keyOf(i))).slice(0, 15);
   return {
     product, compared: `${prev.snapshot_date} → ${latest.snapshot_date}`,
+    contract: b.contract || undefined, contract_note: contractNote,
     latest_taken_at: latest.taken_at,
     changes, unchanged: unchanged.length ? unchanged : undefined,
     newly_stuck: newStuck.length ? newStuck : undefined,
@@ -1918,23 +2251,20 @@ async function get_changes(productArg, daysBackArg) {
   };
 }
 
-// ── 2026 400 RLL project tools ──────────────────────────────────────────────
+// ── RLL contract tools (24-12-2026 (b): the contract is read from Matrix) ───
 
+// 24-12-2026 (b): the Blue Card serial register (weapon_serials) holds the
+// TABLET's contract name in its "project" column — not the Matrix project
+// name. The counts are given per Blue Card contract name exactly as stored
+// and are never matched to a Matrix contract. 24-12-2026 (c): read in pages.
 async function readBlueCardRegister() {
-  const [projRes, serRes] = await Promise.all([
-    supabase.from('projects').select('project_name, target_qty, status, end_date')
-      .eq('project_name', PROJECT_400).limit(1),
-    supabase.from('weapon_serials').select('*').eq('card_type', 'RLL').limit(5000)
-  ]);
-  const proj = projRes.data;
-  const target = proj && proj[0] ? num(proj[0].target_qty) : 0;
-  const { data, error } = serRes;
-  if (error) {
-    return { target_qty: target || null, error: `Could not read the serial register: ${error.message}` };
+  const serRes = await fetchAll('weapon_serials', '*', { order: 'id', mod: q => q.eq('card_type', 'RLL') });
+  if (serRes.error) {
+    return { error: `Could not read the serial register: ${serRes.error}` };
   }
+  const data = serRes.data;
   if (!data || data.length === 0) {
     return {
-      target_qty: target || null,
       note: 'No RLL rows came back from the serial register. Either none exist, or the table has no read policy for the bot (RLS returns zero rows silently). Built count unknown.'
     };
   }
@@ -1942,72 +2272,72 @@ async function readBlueCardRegister() {
   const statusKey = ['status', 'build_status', 'state'].find(k => k in data[0]);
   if (!statusKey) {
     return {
-      target_qty: target || null, serials_in_register: data.length,
+      serials_in_register: data.length,
       note: 'The serial register has no recognisable status column, so the built count cannot be determined.',
       columns_found: Object.keys(data[0])
     };
   }
 
-  const byStatus = {};
+  const doneRe = /(COMPLETE|RELEASED|SHIPPED|DELIVERED|DONE|PASSED|FINISHED)/;
+  const groups = new Map();
   for (const r of data) {
+    const g = (r.project === null || r.project === undefined || String(r.project) === '') ? '(no contract name on the register row)' : String(r.project);
+    if (!groups.has(g)) groups.set(g, {});
+    const byStatus = groups.get(g);
     const s = String(r[statusKey] ?? 'BLANK').toUpperCase();
     byStatus[s] = (byStatus[s] || 0) + 1;
   }
-  const doneRe = /(COMPLETE|RELEASED|SHIPPED|DELIVERED|DONE|PASSED|FINISHED)/;
-  let completed = 0, inProgress = 0, unbuilt = 0;
-  for (const [s, n] of Object.entries(byStatus)) {
-    if (s === 'UNBUILT') unbuilt += n;
-    else if (doneRe.test(s)) completed += n;
-    else inProgress += n;
-  }
+  const perContract = [...groups].map(([name, byStatus]) => {
+    let completed = 0, inProgress = 0, unbuilt = 0;
+    for (const [s, n] of Object.entries(byStatus)) {
+      if (s === 'UNBUILT') unbuilt += n;
+      else if (doneRe.test(s)) completed += n;
+      else inProgress += n;
+    }
+    return {
+      blue_card_contract_name: name,
+      serials_in_register: completed + inProgress + unbuilt,
+      counts_by_status: byStatus,
+      completed_units: completed,
+      in_progress_units: inProgress,
+      unbuilt_units: unbuilt,
+      serials_allocated_or_in_use: completed + inProgress
+    };
+  }).sort((x, y) => String(x.blue_card_contract_name).localeCompare(String(y.blue_card_contract_name)));
 
   return {
-    project: PROJECT_400,
-    target_qty: target || null,
+    card_type: 'RLL',
     serials_in_register: data.length,
     status_column: statusKey,
-    counts_by_status: byStatus,
-    completed_units: completed,
-    in_progress_units: inProgress,
-    unbuilt_units: unbuilt,
-    serials_allocated_or_in_use: completed + inProgress,
-    remaining_to_build: target ? Math.max(0, target - completed) : null,
-    days_to_deadline: daysUntil(DEADLINE_400),
-    deadline: DEADLINE_400,
-    note: 'This is the Blue Card gun register — it can include test builds still being run on the tablets (they show as in progress). It is NOT sub-builds. completed_units counts statuses that look like COMPLETE/RELEASED/SHIPPED/DELIVERED/DONE/PASSED. Check counts_by_status if the labels differ. This is the serial register for card type RLL (one contract: 400 units).'
+    by_blue_card_contract: perContract,
+    note: 'This is the Blue Card gun register for card type RLL, grouped by the contract name the TABLET holds (weapon_serials.project). These are the tablet\'s own contract names: they are not the Matrix contract names and are NOT matched to the Matrix contract above — do not add a group to a Matrix contract or compare it with the Matrix target. The register can include test builds still being run on the tablets (they show as in progress). It is NOT sub-builds. completed_units counts statuses that look like COMPLETE/RELEASED/SHIPPED/DELIVERED/DONE/PASSED. Check counts_by_status if the labels differ.'
   };
 }
 
-
-// Target quantity for the 400 RLL project (does NOT touch the Blue Card register)
-function targetFromProject(projRes) {
-  const t = projRes && projRes.data && projRes.data[0] ? num(projRes.data[0].target_qty) : 0;
-  return t > 0 ? t : 400;
-}
 
 // ── Production Progress model (mirrors the Matrix Production Progress screen) ─
 // Reads v_rll_build_progress + v_rll_build_effective (per project) and the
 // Build Sequence rules in build_dependencies, and counts complete SETS of
 // every assembly recursively, exactly as frm_production_progress.py does.
 
-async function loadProgressModel() {
-  return cached('progress_model', 45000, loadProgressModelUncached);
+// 24-12-2026 (b): c = the contract from rllProject() (name, target, end date).
+async function loadProgressModel(c) {
+  return cached('progress_model|' + c.name, 45000, () => loadProgressModelUncached(c));
 }
 
-async function loadProgressModelUncached() {
-  const byProject = q => q.eq('project_name', PROJECT_400);
-  const [projRes, prog, eff, deps] = await Promise.all([
-    supabase.from('projects').select('project_name, target_qty, start_date, end_date')
-      .eq('project_name', PROJECT_400).limit(1),
+async function loadProgressModelUncached(c) {
+  const byProject = q => PROGRESS_ORDER(q.eq('project_name', c.name));
+  const started = startLadderExtras(c.row.product, c.name);   // 24-12-2026 (fourth pass, T1): side by side with the view reads
+  const [prog, eff, deps] = await Promise.all([
     fetchAll('v_rll_build_progress', '*', { mod: byProject }),
     fetchAll('v_rll_build_effective', '*', { mod: byProject }),
-    fetchAll('build_dependencies', '*', { order: 'sequence_no' })
+    fetchAll('build_dependencies', '*', { mod: DEPS_ORDER })
   ]);
   if (prog.error) return { error: prog.error };
   if (eff.error)  return { error: eff.error };
-  if (prog.data.length === 0) return { error: `v_rll_build_progress has no rows for project "${PROJECT_400}".` };
+  if (prog.data.length === 0) return { error: `v_rll_build_progress has no rows for project "${c.name}".`, contract: c.contract };
 
-  const target = targetFromProject(projRes);
+  const target = c.target;
   const rows = prog.data;
   const effRows = eff.data;
   const depRows = deps.error ? [] : deps.data;
@@ -2019,49 +2349,29 @@ async function loadProgressModelUncached() {
   }
   for (const e of effRows) if (e.component_id) effById[e.component_id] = e;
 
-  const cache = new Map();
-  const qtyFor = (row, mode) => {
-    let q = num(row.available_qty);
-    if (mode === 'wip' || mode === 'order') q += num(row.holding_qty) + num(row.in_process_qty);
-    if (mode === 'order') q += num(row.on_order_qty);
-    return Math.max(q, 0);
-  };
-  function capacity(row, mode, seen) {
-    const cid = row.component_id;
-    const key = cid ? cid + '|' + mode : null;
-    if (key && cache.has(key)) return cache.get(key);
-    const sn = new Set(seen || []);
-    if (cid) { if (sn.has(cid)) return 0; sn.add(cid); }
-    let own = qtyFor(row, mode);
-    const kids = cid ? (children[cid] || []) : [];
-    if (kids.length) {
-      let fromKids = null;
-      for (const k of kids) {
-        const req = num(k.req_per_unit) || 1;
-        const sets = Math.floor(capacity(k, mode, sn) / req);
-        fromKids = fromKids === null ? sets : Math.min(fromKids, sets);
-      }
-      own += Math.max(fromKids || 0, 0);
-    }
-    if (key) cache.set(key, own);
-    return own;
-  }
+  // 24-12-2026 (third pass, F5): this model used to count each assembly from
+  // its own shelf stock only, so it disagreed with get_build_progress and the
+  // screen (REAR GROUP 20 built here, 39 there; a contract with every gun
+  // delivered showed 0 sub-builds completed). Every figure now comes from
+  // buildLadder() — the SAME function get_build_progress uses — fed with this
+  // contract's lines: built = in store + already built into the assemblies
+  // above (up to the finished and delivered guns) + still out on an open Work
+  // Order; bands, buildable now, secured and needs-sourcing likewise. The top
+  // assembly is the one build_roots names for the product (no code is fixed
+  // here any more). Nothing is calculated in this function.
+  const gaps = [];
+  if (deps.error) gaps.push(`Build Sequence rules (build_dependencies) could not be read (${deps.error}) — "holds up" names and feeder lists are missing.`);
+  const X = await loadLadderExtras(c.row.product, c.name, rows, gaps, started);
+  const L = buildLadder(rows, X.top, X.woMap, X.parentNames, depRows, target);
+  const capacity = L.capacity;
+  const isAssembly = L.isAssembly;
   const hasChildren = r => !!(r.component_id && (children[r.component_id] || []).length);
-  const isAssembly  = r => hasChildren(r) || !!r.is_assembly_group || r.build_status === 'CONTAINER';
-
-  const roots = rows.filter(r => !r.dependant_code);
-  const root = rows.find(r => r.component_id === 'RLLMB1')
-    || roots.slice().sort((a, b) => ((children[b.component_id] || []).length) - ((children[a.component_id] || []).length))[0]
-    || null;
-
-  function bands(row, need) {
-    if (need <= 0) return { built: 0, buildable: 0, wip: 0, onOrder: 0, gap: 0 };
-    const built = Math.min(Math.max(num(row.available_qty), 0), need);
-    const ready = Math.min(capacity(row, 'ready'), need);
-    const wip   = Math.min(capacity(row, 'wip'), need);
-    const order = Math.min(capacity(row, 'order'), need);
-    return { built, buildable: Math.max(ready - built, 0), wip: Math.max(wip - ready, 0),
-             onOrder: Math.max(order - wip, 0), gap: Math.max(need - order, 0) };
+  const root = L.root;
+  // sets of a node against the contract target — the ladder's bands under this model's own field names
+  function bands(row) {
+    const b = L.bands(row);
+    if (!b) return { built: 0, buildable: 0, wip: 0, onOrder: 0, gap: 0 };
+    return { built: b.built, buildable: b.buildable_now, wip: b.in_process, onOrder: b.on_order, gap: b.no_cover };
   }
 
   // Assemblies waiting behind a node: the node itself, then everything the
@@ -2101,7 +2411,8 @@ async function loadProgressModelUncached() {
   }
 
   return { target, rows, effRows, depRows, depsError: deps.error || null, byId, children, effById,
-           capacity, bands, isAssembly, hasChildren, root, heldUpBy, realKids, project: projRes.data && projRes.data[0] };
+           capacity, bands, isAssembly, hasChildren, root, heldUpBy, realKids, project: c.row,
+           deadline: c.deadline, delivered: X.top ? X.top._delivered : 0, top: X.top, ladder: L, gaps };
 }
 
 const SUB_STATE_RANK = { 'NOT ORDERED': 1, 'PARTLY ORDERED': 2, 'ON ORDER - ETA PASSED': 3, 'ON ORDER - NO DATE': 3,
@@ -2114,7 +2425,7 @@ function assemblyList(m) {
     // (they carry the assembled stock), so they are included here.
     if (!m.isAssembly(a) || a === m.root) continue;
     const need = m.target;               // the screen scores every node against the project target
-    const b = m.bands(a, need);
+    const b = m.bands(a);
     const parent = a.dependant_code ? m.byId[a.dependant_code] : null;
     const rec = {
       item_name: a.item_name, stock_code: a.stock_code,
@@ -2137,7 +2448,12 @@ function blockersFor(m, rec) {
   for (const c of (m.children[a.component_id] || [])) {
     const e = m.effById[c.component_id] || {};
     const isAsm = m.isAssembly(c);
-    const cneed = isAsm ? m.target : num(e.effective_need !== undefined ? e.effective_need : c.need_total);
+    // 24-12-2026 (third pass, F5): a part's need and what must still be
+    // sourced come from the ladder (need less what is already built into the
+    // assemblies above / out on an open WO) — the same figures as the
+    // to-source list of get_build_progress.
+    const lo = m.ladder.orderOf.get(c);
+    const cneed = isAsm ? m.target : (lo ? lo.eff : num(c.need_total));
     if (cneed <= 0) continue;
     const avail = num(c.available_qty);
     const proc  = num(c.holding_qty) + num(c.in_process_qty);
@@ -2150,7 +2466,7 @@ function blockersFor(m, rec) {
                    in_process: proc, on_order: oo, supplier_eta: eta };
 
     if (isAsm) {
-      const cb = m.bands(c, m.target);
+      const cb = m.bands(c);
       if (cb.built < m.target) {
         blockers.push({ ...base, kind: 'sub-assembly', state: 'SUB-ASSEMBLY ITSELF SHORT',
           built: cb.built, can_still_build_from_shelf: cb.buildable, sets_with_no_cover: cb.gap });
@@ -2159,12 +2475,12 @@ function blockersFor(m, rec) {
     }
     const afterProc = Math.max(0, short - proc);
     if (afterProc === 0) { processes.push({ item_name: c.item_name, stock_code: c.stock_code, in_process: proc }); continue; }
-    const needsSourcing = num(e.needs_sourcing);
+    const needsSourcing = lo ? lo.src : 0;
     let st;
     if (needsSourcing > 0) st = oo > 0 ? 'PARTLY ORDERED' : 'NOT ORDERED';
     else if (e.eta_overdue === true) st = 'ON ORDER - ETA PASSED';
     else if (!eta) st = 'ON ORDER - NO DATE';
-    else if (eta > DEADLINE_400) st = 'ON ORDER - ETA AFTER DEADLINE';
+    else if (m.deadline && eta > m.deadline) st = 'ON ORDER - ETA AFTER DEADLINE';   // 24-12-2026 (b): no end date in Matrix = no deadline judgement
     else st = 'ON ORDER';
     blockers.push({ ...base, kind: 'part', needs_sourcing: needsSourcing || undefined, state: st });
   }
@@ -2178,28 +2494,30 @@ function feedersBehind(m, rec) {
     const fr = m.byId[d.depends_on_component_id];
     if (!fr) continue;
     const fneed = num(fr.need_total) || m.target;
-    const pct = Math.round(Math.min(100, Math.max(num(fr.available_qty), 0) / fneed * 100));
+    const pct = Math.round(Math.min(100, m.ladder.builtOf(fr) / fneed * 100));   // built = the ladder's built (third pass, F5)
     if (pct < 100) out.push({ feeder: fr.item_name, pct_built: pct, sequence_no: d.sequence_no });
   }
   return out.sort((x, y) => x.pct_built - y.pct_built);
 }
 
 function screenSummary(m) {
-  const real = m.rows.filter(r => r.build_status !== 'CONTAINER');
-  const asm  = m.rows.filter(r => m.isAssembly(r));
-  const built   = m.root ? Math.min(Math.max(num(m.root.available_qty), 0), m.target) : 0;
-  const canMake = m.root ? Math.min(m.capacity(m.root, 'ready'), m.target) : 0;
-  const secured = m.root ? Math.min(m.capacity(m.root, 'order'), m.target) : 0;
-  const sourcing = m.effRows.filter(r => r.build_status !== 'CONTAINER' && num(r.needs_sourcing) > 0).length;
-  let asmPct = null;
-  if (asm.length && m.target > 0) {
-    const done = asm.reduce((s, r) => s + Math.min(Math.max(num(r.available_qty), 0), m.target), 0);
-    asmPct = Math.round(done / (asm.length * m.target) * 100);
-  }
-  let limiting = null;
-  if (real.length) limiting = real.reduce((lo, r) => num(r.pct_ready) < num(lo.pct_ready) ? r : lo, real[0]);
+  // 24-12-2026 (third pass, F5): the cards of the one ladder — the same
+  // figures as get_build_progress gives for this contract
+  const L = m.ladder;
+  const built   = Math.floor(L.built);
+  const canMake = Math.floor(L.buildable);
+  const secured = Math.floor(L.secured);
+  const sourcing = L.toSource.length;
+  const asmPct = L.asmPct;
+  const limiting = L.gatingRow;
+  // 24-12-2026 (a): how many of the assembled guns are already delivered
+  const deliv = m.top ? Math.floor(num(m.top._delivered)) : 0;
   return {
-    guns_assembled_in_stock: built, buildable_now_from_shelf_stock: canMake,
+    guns_assembled_in_stock: built,
+    guns_assembled_label: deliv <= 0 ? 'Guns assembled' : `Guns assembled — ${deliv} delivered to customer`,
+    guns_delivered_to_customer: deliv,
+    guns_in_store: m.top && m.top._in_store !== undefined ? Math.floor(m.top._in_store) : undefined,
+    buildable_now_from_shelf_stock: canMake,
     secured_incl_process_and_on_order: secured, target: m.target,
     assembly_completion_pct: asmPct, lines_needing_sourcing: sourcing,
     gating_line: limiting ? { item_name: limiting.item_name, stock_code: limiting.stock_code,
@@ -2218,8 +2536,19 @@ function sequenceNote(m) {
         : { build_sequence_rules: m.depRows.length });
 }
 
-async function get_sub_builds_completed() {
-  const m = await loadProgressModel();
+// 24-12-2026 (b): the head every RLL contract answer starts with — which
+// contract, its target, its end date, its status. daysKey keeps each tool's
+// own name for the days figure.
+function rllHead(c, m, daysKey = 'days_remaining') {
+  return { project: c.name, contract: c.contract, target: m ? m.target : c.target, deadline: c.deadline,
+    [daysKey]: c.deadline ? daysUntil(c.deadline) : undefined };
+}
+const modelGaps = m => (m && m.gaps && m.gaps.length) ? [...m.gaps] : undefined;
+
+async function get_sub_builds_completed(projectArg) {
+  const c = await rllProject(projectArg);
+  if (c.error) return c;
+  const m = await loadProgressModel(c);
   if (m.error) return m;
   const all = assemblyList(m);
   const slim = x => ({ item_name: x.item_name, stock_code: x.stock_code, feeds: x.feeds, needed: x.needed,
@@ -2229,19 +2558,22 @@ async function get_sub_builds_completed() {
   const partial  = all.filter(x => x.state === 'PARTLY BUILT').sort((x, y) => y.pct_built - x.pct_built);
   const notStarted = all.filter(x => x.state === 'NOT STARTED');
   return {
-    project: PROJECT_400, target: m.target, deadline: DEADLINE_400, days_remaining: daysUntil(DEADLINE_400),
+    ...rllHead(c, m),
     sub_assemblies: all.length, completed: complete.length, partly_built: partial.length, not_started: notStarted.length,
     completed_list: complete.map(slim),
     partly_built_list: partial.slice(0, 40).map(slim),
     not_started_list: notStarted.slice(0, 40).map(slim),
     guns_view: screenSummary(m),
     ...sequenceNote(m),
-    note: 'COMPLETE = the assembly\'s own stock on the shelf (after WO/service-order commitments) covers the quantity needed. ' + MODEL_NOTE
+    gaps: modelGaps(m),
+    note: 'COMPLETE = built covers the quantity needed; built = the assembly\'s own stock on the shelf (after WO/service-order commitments) + what is already built into the assemblies above it, up to the finished and delivered guns + what is still out on an open Work Order (in_stock is the shelf stock alone). ' + MODEL_NOTE
   };
 }
 
-async function get_sub_builds_hampering() {
-  const m = await loadProgressModel();
+async function get_sub_builds_hampering(projectArg) {
+  const c = await rllProject(projectArg);
+  if (c.error) return c;
+  const m = await loadProgressModel(c);
   if (m.error) return m;
   const hampered = [];
   for (const rec of assemblyList(m)) {
@@ -2254,7 +2586,7 @@ async function get_sub_builds_hampering() {
   const byState = {};
   for (const h of hampered) for (const b of h.blockers) byState[b.state] = (byState[b.state] || 0) + 1;
   return {
-    project: PROJECT_400, target: m.target, deadline: DEADLINE_400, days_remaining: daysUntil(DEADLINE_400),
+    ...rllHead(c, m),
     hampered_sub_builds: hampered.length,
     blocking_items_by_type: byState,
     sub_builds: hampered.slice(0, 30).map(h => ({
@@ -2266,12 +2598,15 @@ async function get_sub_builds_hampering() {
       feeder_assemblies_still_behind: feedersBehind(m, h.rec).slice(0, 4)
     })),
     ...sequenceNote(m),
+    gaps: modelGaps(m),
     note: 'Parts that only need a Holding Store or service-order process to finish are listed as waiting_on_process (chase the process, not a PO). feeder_assemblies_still_behind comes from the Build Sequence rules — information for chasing, never a block. ' + MODEL_NOTE
   };
 }
 
-async function get_sub_build_priorities() {
-  const m = await loadProgressModel();
+async function get_sub_build_priorities(projectArg) {
+  const c = await rllProject(projectArg);
+  if (c.error) return c;
+  const m = await loadProgressModel(c);
   if (m.error) return m;
   const items = [];
   for (const rec of assemblyList(m)) {
@@ -2297,7 +2632,7 @@ async function get_sub_build_priorities() {
     waiting_on_process: x.processes.length ? x.processes.slice(0, 3) : undefined });
 
   return {
-    project: PROJECT_400, target: m.target, deadline: DEADLINE_400, days_remaining: daysUntil(DEADLINE_400),
+    ...rllHead(c, m),
     gating_view: screenSummary(m),
     priority_1_unblock_now_parts_not_or_partly_ordered: { count: unblock.length, sub_builds: unblock.slice(0, 20).map(fmt) },
     priority_2_chase_supplier_dates_or_short_sub_assemblies: { count: chase.length, sub_builds: chase.slice(0, 20).map(fmt) },
@@ -2306,6 +2641,7 @@ async function get_sub_build_priorities() {
       sub_builds: startNow.slice(0, 25).map(x => ({ ...fmt(x), can_build_now_sets: x.rec.buildable_now_from_stock })) },
     chase_the_process_only: { count: processOnly.length, sub_builds: processOnly.slice(0, 15).map(fmt) },
     ...sequenceNote(m),
+    gaps: modelGaps(m),
     method: 'Ranked: (1) any part not ordered or partly ordered, (2) late/undated deliveries or a short sub-assembly, (3) deliveries on order within date, (4) sub-builds with every part in stock — start these now to use floor time. Within a tier, sub-builds that hold up the most other assemblies (per the Build Sequence rules and BOM parent) come first, then larger quantities still to make.',
     note: 'Build time per sub-build is not in the system, so ranking cannot weigh how long each takes. A missing lead time or date is never estimated. ' + MODEL_NOTE
   };
@@ -2313,27 +2649,40 @@ async function get_sub_build_priorities() {
 
 // QUESTION 4: guns assembled (from Production Progress / stock), THEN the
 // Blue Card serial register for allocation — never the other way round.
-async function get_rll_units_built() {
-  const m = await loadProgressModel();
+async function get_rll_units_built(projectArg) {
+  const c = await rllProject(projectArg);
+  if (c.error) return c;
+  // 24-12-2026 (fourth pass, T1): the serial register does not depend on the
+  // model, so it is read side by side with it (its read notes still follow
+  // the model's, as before)
+  const regNotes = [];
+  const regP = _readNotes.run(regNotes, () => readBlueCardRegister());
+  Promise.resolve(regP).catch(() => {});
+  const m = await loadProgressModel(c);
   const stockView = m.error ? { error: m.error } : screenSummary(m);
-  const register = await readBlueCardRegister();
+  const register = await regP;
+  for (const n of regNotes) noteRead(n);
   return {
+    ...rllHead(c, m.error ? null : m, 'days_to_deadline'),
     step_1_assembled_per_production_progress: stockView,
     step_2_serials_per_blue_card_register: register,
-    note: 'Step 1 is the finished-gun stock position on the Production Progress screen (the root assembly\'s own stock). Step 2 is the Blue Card serial register — counts by status; test builds on the tablets show as in progress, so a tiny count there may be test data.'
+    gaps: modelGaps(m),
+    note: 'Step 1 is the finished-gun position on the Production Progress screen for the Matrix contract named above: the top assembly\'s own store stock PLUS the guns already delivered to the customer on that contract (final dispatches, not reversed). Step 2 is the Blue Card serial register — counts by status per Blue Card contract name (the tablet\'s own names, not matched to the Matrix contract); test builds on the tablets show as in progress, so a tiny count there may be test data.'
   };
 }
 
-async function get_project_progress() {
-  const [projRes, prog] = await Promise.all([
-    supabase.from('projects').select('project_name, target_qty, status, start_date, end_date, manager')
-      .eq('project_name', PROJECT_400).limit(1),
-    fetchAll('v_rll_build_progress', '*', { mod: q => q.eq('project_name', PROJECT_400) })
-  ]);
-  const proj = projRes.data;
-  if (prog.error) return { error: prog.error };
-  const rows = prog.data;
-  if (rows.length === 0) return { error: 'v_rll_build_progress returned no rows.' };
+async function get_project_progress(projectArg) {
+  const c = await rllProject(projectArg);
+  if (c.error) return c;
+  // 24-12-2026 (third pass, F5): the contract's lines come from the one
+  // model, and "gap" (nothing in store, in process or on order) is the
+  // ladder's needs-sourcing figure — the same lines and quantities as the
+  // to-source list of get_build_progress. ready / wip / on order are still
+  // the view's own shelf bands (see the note in the result).
+  const m = await loadProgressModel(c);
+  if (m.error) return m;
+  const rows = m.rows;
+  const gapOf = r => { const lo = m.ladder.orderOf.get(r); return lo ? Math.floor(lo.src) : 0; };
 
   const colsFound = Object.keys(rows[0]);
   const idKeys = ['item_name', 'stock_code', 'storeroom', 'supplier_earliest_eta'];
@@ -2345,7 +2694,7 @@ async function get_project_progress() {
 
   const lines = rows.filter(r => num(r.need_total) > 0);
   const fullyReady = lines.filter(r => num(r.band_ready) >= num(r.need_total)).length;
-  const withGap    = lines.filter(r => num(r.band_gap) > 0);
+  const withGap    = lines.filter(r => gapOf(r) > 0);
   const withWip    = lines.filter(r => num(r.band_wip) > 0);
   const onOrder    = lines.filter(r => num(r.band_on_order) > 0);
   const pctReadyAvg = lines.length
@@ -2358,17 +2707,18 @@ async function get_project_progress() {
     : null;
 
   const worst = withGap
-    .sort((a, b) => num(b.band_gap) - num(a.band_gap))
+    .sort((a, b) => gapOf(b) - gapOf(a))
     .slice(0, 40)
     .map(r => ({ ...pick(r, idKeys), need_total: num(r.need_total), ready: num(r.band_ready),
-                 wip: num(r.band_wip), on_order: num(r.band_on_order), gap: num(r.band_gap),
+                 wip: num(r.band_wip), on_order: num(r.band_on_order), gap: gapOf(r),
                  eta_overdue: r.eta_overdue ?? undefined }));
 
   return {
-    project: PROJECT_400,
-    target_qty: proj && proj[0] ? proj[0].target_qty : null,
-    deadline: DEADLINE_400,
-    days_to_deadline: daysUntil(DEADLINE_400),
+    project: c.name,
+    contract: c.contract,
+    target_qty: c.target,
+    deadline: c.deadline,
+    days_to_deadline: c.deadline ? daysUntil(c.deadline) : undefined,
     bom_lines_checked: lines.length,
     lines_fully_ready: fullyReady,
     lines_with_gap_not_ordered: withGap.length,
@@ -2378,30 +2728,35 @@ async function get_project_progress() {
     average_line_pct_secured_incl_wip_and_on_order: pctSecuredAvg,
     eta_overdue_lines: lines.filter(r => r.eta_overdue === true).length,
     largest_gaps: worst,
-    note: 'This is MATERIAL COVERAGE per BOM line (ready / in Holding Store process / on order / gap), not a % complete of finished guns. Build time per sub-build is not held in the system. Lines unlinked in the BOM tree are invisible here.'
+    gaps: modelGaps(m),
+    note: 'gap = what must still be sourced, after what is already built into assemblies, finished and delivered guns and open Work Orders is taken off the need (same figure as the Production Progress to-source list). ready / wip / on_order and the two averages are the shelf position only: they do NOT count parts already built into assemblies or delivered guns, so on a contract that is far advanced or finished they read low while gap is 0. This is MATERIAL COVERAGE per BOM line (ready / in Holding Store process / on order / gap), not a % complete of finished guns. Build time per sub-build is not held in the system. Lines unlinked in the BOM tree are invisible here.'
   };
 }
 
-async function get_rll_deadline_risk(qtyArg, showAll) {
-  const [projRes, readiness, crossStoreMap, lt] = await Promise.all([
-    supabase.from('projects').select('target_qty').eq('project_name', PROJECT_400).limit(1),
-    cached('rll_readiness', 45000, async () => supabase.from('v_rll_build_readiness').select(RLL_READINESS_COLS)),
+async function get_rll_deadline_risk(qtyArg, showAll, projectArg) {
+  // 24-12-2026 (b): contract, target and end date from Matrix
+  const c = await rllProject(projectArg, { needTarget: !qtyArg });
+  if (c.error) return c;
+  const [readiness, crossStoreMap, lt] = await Promise.all([
+    loadRllReadiness(),
     getCrossStoreMap(),
-    supabase.from('part_lead_times').select('stock_code, item_name, supplier, lead_days').limit(5000)
+    loadLeadTimes()
   ]);
-  const qty = qtyArg || targetFromProject(projRes);
+  const qty = qtyArg || c.target;
   const qtyBasis = qtyArg
     ? 'qty supplied by caller'
     : `full project target of ${qty}; the Blue Card gun register is not used. If finished guns have already left stock, shortages for those units may be overstated.`;
 
-  if (readiness.error) return { error: `Query failed: ${readiness.error.message}` };
+  if (readiness.error) return { error: readiness.error };
   const allRows = readiness.data;
 
   const ltData = lt.data;
   const leadMap = {};
   for (const l of (ltData || [])) if (l.stock_code) leadMap[l.stock_code] = l;
 
-  const daysLeft = daysUntil(DEADLINE_400);
+  // null when Matrix holds no end date for the contract: then nothing below
+  // is judged against a deadline
+  const daysLeft = rllDaysLeft(c);
   const needs = computeNeeds(allRows, qty, 'need_for_1_rll');
 
   const notOrdered = [], partlyOrdered = [], onOrderRisk = [], wipToChase = [];
@@ -2429,20 +2784,20 @@ async function get_rll_deadline_risk(qtyArg, showAll) {
       notOrdered.push({ ...base, available: avail, short_by: gapAfterStockAndWip,
         lead_days: lt ? lt.lead_days : null,
         lead_time_supplier: lt ? lt.supplier : null,
-        cannot_meet_deadline_if_ordered_today: lt && lt.lead_days != null ? lt.lead_days > daysLeft : undefined,
+        cannot_meet_deadline_if_ordered_today: lt && lt.lead_days != null && daysLeft !== null ? lt.lead_days > daysLeft : undefined,
         lead_time_missing: lt ? undefined : true,
         other_store_stock: cross || undefined });
     } else if (uncovered > 0) {
       partlyOrdered.push({ ...base, available: avail, on_order: oo, still_to_order: uncovered,
-        supplier_eta: eta, eta_after_deadline: eta ? eta > DEADLINE_400 : undefined,
+        supplier_eta: eta, eta_after_deadline: eta && c.deadline ? eta > c.deadline : undefined,
         other_store_stock: cross || undefined });
     } else {
       // Fully covered by the order, but is the date safe?
       let risk = null;
       if (!eta) risk = 'NO COMMITTED DATE';
-      else if (eta > DEADLINE_400) risk = 'ETA AFTER DEADLINE';
+      else if (c.deadline && eta > c.deadline) risk = 'ETA AFTER DEADLINE';
       else if (daysUntil(eta) < 0) risk = 'ETA ALREADY PASSED — LATE';
-      else if (daysLeft - daysUntil(eta) < 14) risk = 'TIGHT — less than 14 days before the deadline';
+      else if (daysLeft !== null && daysLeft - daysUntil(eta) < 14) risk = 'TIGHT — less than 14 days before the deadline';
       if (risk) onOrderRisk.push({ ...base, available: avail, on_order: oo, supplier_eta: eta, risk });
     }
   }
@@ -2454,9 +2809,10 @@ async function get_rll_deadline_risk(qtyArg, showAll) {
   const part = (list, dflt) => { const n = cap || dflt; return { shown: Math.min(list.length, n), total: list.length, rows: list.slice(0, n) }; };
 
   return {
-    project: PROJECT_400,
-    deadline: DEADLINE_400,
-    days_remaining: daysLeft,
+    project: c.name,
+    contract: c.contract,
+    deadline: c.deadline,
+    days_remaining: daysLeft === null ? undefined : daysLeft,
     quantity_planned_for: qty,
     quantity_basis: qtyBasis,
     summary: {
@@ -2474,19 +2830,64 @@ async function get_rll_deadline_risk(qtyArg, showAll) {
       'Lead times come from part_lead_times, which is only partly filled (GRN40 entries by Lodewikus). A missing lead time is shown as lead_time_missing, never estimated.',
       'Parts fully covered by other product stores (other_store_stock) need a management transfer, not a PO.',
       'Raw material is not included. Seven RLL BOM parts that are unlinked in the BOM tree are invisible here.',
-    ]
+      'Part needs are the RLL BOM x the quantity planned for, against stock as it is NOW (RLL Build Readiness) — that view is not kept per contract.',
+      c.deadline ? null : NO_END_DATE_NOTE,
+    ].filter(Boolean)
   };
 }
 
-async function get_open_work_orders(projectName) {
-  const project = projectName || PROJECT_400;
+// 24-12-2026 (third pass, F2): the project of a work-order question, looked
+// up in the projects table (ANY product): exact name first, then a name that
+// contains it; case does not matter. Always returns a contract block.
+async function projectBlock(given) {
+  const res = await cached('all_projects', 45000, () => fetchAll('projects',
+    'id, project_name, product, status, target_qty, start_date, end_date', { order: 'id' }));
+  if (res.error) return { block: { name: given, in_matrix_projects: null,
+    note: `The projects table could not be read (${res.error}) — the contract's target, dates and status are not shown.` } };
+  const nm = x => String(x.project_name || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const q = String(given || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  let hit = res.data.filter(x => nm(x) === q);
+  if (!hit.length) hit = res.data.filter(x => nm(x).includes(q));
+  if (!hit.length) return { block: { name: given, in_matrix_projects: false,
+    note: `"${given}" is not a project name in the Matrix projects table — no target, dates or status can be shown for it. The work orders below are those whose customer is exactly "${given}".` } };
+  // 24-12-2026 (fourth pass, S1): several fit is not "not found"
+  if (hit.length > 1) return { block: { name: given, several_matrix_projects_fit: hit.map(x => x.project_name),
+    note: `More than one Matrix project fits "${given}" (${hit.map(x => x.project_name).join(', ')}) — say which one. The work orders below are those whose customer is exactly "${given}".` } };
+  const p = hit[0];
+  const day = v => v ? String(v).slice(0, 10) : null;
+  const block = { name: p.project_name, product: p.product || null, status: p.status || null,
+    target_qty: num(p.target_qty) > 0 ? num(p.target_qty) : null, start_date: day(p.start_date), end_date: day(p.end_date),
+    chosen: 'named in the question' };
+  if (isCompletedStatus(p.status)) block.history_note = 'This contract is marked Completed in Matrix — these figures are HISTORY for a finished contract, not work in progress.';
+  return { block, name: p.project_name };
+}
+
+async function get_open_work_orders(projectName, projectAlso) {
+  // 24-12-2026 (third pass, F2): "project" means the same as "project_name"
+  const a = String(projectName || '').trim(), b = String(projectAlso || '').trim();
+  if (a && b && a.toLowerCase() !== b.toLowerCase())
+    return { error: `Two different projects were given (project_name "${a}" and project "${b}") — give one.` };
+  // 24-12-2026 (b): no name given = the RLL contract in production (Matrix)
+  let project = a || b, contract;
+  // 24-12-2026 (fourth pass, S1): just "RLL" names no contract — as in the RLL tools
+  if (project.toLowerCase() === 'rll') project = '';
+  if (!project) {
+    const c = await rllProject();
+    if (c.error) return c;
+    project = c.name; contract = c.contract;
+  } else {
+    const pb = await projectBlock(project);
+    contract = pb.block;
+    if (pb.name) project = pb.name;          // the project's exact name in Matrix
+  }
   const closedRe = /^(complete|completed|closed|cancelled|canceled)$/i;
 
-  const out = { project };
+  const out = { project, contract };
 
-  const wo = await supabase.from('work_orders').select('*').eq('customer', project).limit(1000);
+  // 24-12-2026 (c): read in pages, in id order (was the first 1000 in no order)
+  const wo = await fetchAll('work_orders', '*', { order: 'id', mod: q => q.eq('customer', project) });
   if (wo.error) {
-    out.work_orders = { error: `Could not read work_orders: ${wo.error.message}` };
+    out.work_orders = { error: `Could not read work_orders: ${wo.error}` };
   } else {
     const rows = wo.data || [];
     const statusKey = rows[0] && ['status', 'wo_status'].find(k => k in rows[0]);
@@ -2508,9 +2909,9 @@ async function get_open_work_orders(projectName) {
     };
   }
 
-  const so = await supabase.from('service_orders').select('*').limit(1000);
+  const so = await fetchAll('service_orders', '*', { order: 'id' });
   if (so.error) {
-    out.service_orders = { error: `Could not read service_orders: ${so.error.message}` };
+    out.service_orders = { error: `Could not read service_orders: ${so.error}` };
   } else {
     const rows = so.data || [];
     const statusKey = rows[0] && ['status', 'so_status'].find(k => k in rows[0]);
@@ -2717,19 +3118,34 @@ async function get_supplier_spend(supplierName) {
 // Ageing of received-but-unpaid goods. Finance pays per PO, so we apply the
 // PO's total Finance payments to its deliveries OLDEST FIRST (an assumption,
 // stated in the output) and age whatever is left from the receipt date.
+// 24-12-2026 (e): each delivery is valued at the unit price of ITS OWN PO line
+// (po_deliveries.po_number + line_ref = po_lines.po_number + line_ref). It
+// used to take the price of the first po_lines row found for the PO number,
+// so a PO with lines at different prices was valued wrong. A reference that
+// is not found exactly is looked up with lineFinder — the batch fallback the
+// bot already uses (POA31135-R/1-B1/B4 -> POA31135-R/1-B1 -> POA31135-R/1) —
+// on a line of the same PO; those deliveries are counted. Only a delivery
+// with no line_ref, or whose line_ref is on no line of that PO, still gets
+// the PO's first line price — and those deliveries are counted in the result.
 async function get_receipt_ageing() {
-  let del = await fetchAll('po_deliveries', '*', { order: 'id' });
-  if (del.error) del = await fetchAll('po_deliveries', '*');
+  // 24-12-2026 (third pass, F1): ONE read path (it used to be read a second
+  // time, unordered, after any error): two tries on the 3-second limit, one
+  // on any other error — both inside fetchAll.
+  const del = await fetchAll('po_deliveries', '*', { order: 'id' });
   if (del.error) return { error: del.error };
   const dRows = del.data;
   if (dRows.length === 0) {
     return { error: 'po_deliveries returned no rows — either empty or the bot has no read access (RLS returns zero rows silently).' };
   }
 
+  // 24-12-2026 (e): the real columns (LIVE, 24 Dec 2026) are po_number,
+  // delivery_date, qty_delivered and line_ref — they come first; the other
+  // names are only a guard and are never reached on the real table.
   const cols = Object.keys(dRows[0]);
   const poKey   = ['po_number', 'po_ref', 'po_line', 'po'].find(k => cols.includes(k));
   const dateKey = ['delivery_date', 'received_date', 'date_received', 'receipt_date', 'arrival_date', 'created_at'].find(k => cols.includes(k));
-  const qtyKey  = ['qty_received', 'qty_delivered', 'qty', 'quantity', 'delivered_qty'].find(k => cols.includes(k));
+  const qtyKey  = ['qty_delivered', 'qty_received', 'qty', 'quantity', 'delivered_qty'].find(k => cols.includes(k));
+  const refKey  = cols.includes('line_ref') ? 'line_ref' : null;
   if (!poKey || !dateKey || !qtyKey) {
     return {
       error: 'Could not identify the PO, date and quantity columns in po_deliveries.',
@@ -2738,15 +3154,48 @@ async function get_receipt_ageing() {
     };
   }
 
-  const lines = await fetchAll('po_lines', 'po_number, unit_price', { order: 'po_number' });
+  // ordered by po_number, then id: "the PO's first line" is always the same line
+  const lines = await fetchAll('po_lines', 'id, po_number, line_ref, unit_price', { mod: q => q.order('po_number').order('id') });
   if (lines.error) return { error: lines.error };
   const price = {};
   const priceByBase = {};
+  // 24-12-2026 (third pass, F3): line references are compared trimmed and
+  // without regard to capitals; the batch fallback looks only among the lines
+  // of the delivery's OWN PO, so a line with the same reference on another PO
+  // can never hide it.
+  const refNorm = v => String(v || '').trim().toUpperCase();
+  const poBase = v => String(v || '').split('/')[0];
+  // 24-12-2026 (fourth pass, S2): a reference written exactly the same
+  // (capitals included) wins; the comparison without regard to capitals is
+  // used only when there is no such line.
+  const priceByLine = new Map();          // po_number + line_ref -> that line's unit price
+  const lineKey = (po, ref) => `${String(po || '').trim()}|${refNorm(ref)}`;
+  const priceByLineExact = new Map();     // the same, reference as written
+  const lineKeyExact = (po, ref) => `${String(po || '').trim()}|${String(ref || '').trim()}`;
+  const linesOfPo = new Map();            // PO base -> its lines (reference in capitals), for the batch fallback
+  const linesOfPoExact = new Map();       // PO base -> its lines (reference as written)
   for (const l of lines.data) {
+    if (l.po_number && refNorm(l.line_ref) && !priceByLine.has(lineKey(l.po_number, l.line_ref)))
+      priceByLine.set(lineKey(l.po_number, l.line_ref), l.unit_price);
+    if (l.po_number && refNorm(l.line_ref) && !priceByLineExact.has(lineKeyExact(l.po_number, l.line_ref)))
+      priceByLineExact.set(lineKeyExact(l.po_number, l.line_ref), l.unit_price);
+    if (l.po_number && refNorm(l.line_ref)) {
+      const b0 = poBase(l.po_number);
+      if (!linesOfPo.has(b0)) { linesOfPo.set(b0, []); linesOfPoExact.set(b0, []); }
+      linesOfPo.get(b0).push({ line_ref: refNorm(l.line_ref), unit_price: l.unit_price });
+      linesOfPoExact.get(b0).push({ line_ref: String(l.line_ref).trim(), unit_price: l.unit_price });
+    }
     if (l.po_number && price[l.po_number] === undefined) price[l.po_number] = num(l.unit_price);
     const b = String(l.po_number || '').split('/')[0];
     if (b && priceByBase[b] === undefined) priceByBase[b] = num(l.unit_price);
   }
+  const finders = new Map();              // PO base -> lineFinder over that PO's lines (as written, then in capitals)
+  const ownPoLine = (base, ref) => {
+    if (!linesOfPo.has(base)) return null;
+    if (!finders.has(base)) finders.set(base, [lineFinder(linesOfPoExact.get(base)), lineFinder(linesOfPo.get(base))]);
+    const [exact, anyCase] = finders.get(base);
+    return exact(String(ref || '').trim()) || anyCase(refNorm(ref));
+  };
 
   const pay = await loadPayables();
   if (pay.error) return { error: pay.error };
@@ -2756,16 +3205,33 @@ async function get_receipt_ageing() {
   // Group deliveries by PO base
   const byBase = {};
   let unvalued = 0, undated = 0;
+  let firstLineNoRef = 0, firstLineRefNotFound = 0, ownLineNoPrice = 0, batchFallback = 0;
   for (const d of dRows) {
     const po = String(d[poKey] || '');
     const base = po.split('/')[0];
     if (!base) continue;
     const qty = num(d[qtyKey]);
     if (qty <= 0) continue;
-    const unit = price[po] !== undefined ? price[po] : priceByBase[base];
+    // 24-12-2026 (e): its own line's price first
+    const ref = refKey ? String(d[refKey] || '').trim() : '';
+    let own = ref && priceByLine.has(lineKey(po, ref));
+    let unit;
+    if (own) {
+      const raw = priceByLineExact.has(lineKeyExact(po, ref)) ? priceByLineExact.get(lineKeyExact(po, ref)) : priceByLine.get(lineKey(po, ref));
+      if (raw === null || raw === undefined || raw === '') ownLineNoPrice++;
+      unit = num(raw);
+    } else if (ref && ownPoLine(base, ref)) {
+      // batch-suffixed reference -> its base line, among the lines of this PO
+      const raw = ownPoLine(base, ref).unit_price;
+      if (raw === null || raw === undefined || raw === '') ownLineNoPrice++;
+      unit = num(raw); own = true; batchFallback++;
+    } else {
+      unit = price[po] !== undefined ? price[po] : priceByBase[base];
+    }
     if (unit === undefined) { unvalued++; continue; }
     const dt = d[dateKey] ? String(d[dateKey]).slice(0, 10) : null;
     if (!dt) { undated++; continue; }
+    if (!own) { if (ref) firstLineRefNotFound++; else firstLineNoRef++; }
     (byBase[base] = byBase[base] || []).push({ date: dt, value: qty * unit });
   }
 
@@ -2817,8 +3283,8 @@ async function get_receipt_ageing() {
   const totOverdue = unpaidPOs.reduce((s, r) => s + r.overdue_excl, 0);
 
   return {
-    basis: 'Receipt dates from po_deliveries; PO-level Finance payments applied to the OLDEST deliveries first (Finance does not record which delivery a payment covers, so this is an assumption). Term = 30 days after receipt, subject to QC and rejections — QC status is not considered here.',
-    columns_used: { po: poKey, date: dateKey, qty: qtyKey },
+    basis: 'Each delivery is valued at the unit price of its own PO line (PO number + line reference). Receipt dates from po_deliveries; PO-level Finance payments applied to the OLDEST deliveries first (Finance does not record which delivery a payment covers, so this is an assumption). Term = 30 days after receipt, subject to QC and rejections — QC status is not considered here.',
+    columns_used: { po: poKey, date: dateKey, qty: qtyKey, line: refKey },
     received_unpaid_with_finance_record: { po_count: unpaidPOs.length, ...vat3(totUnpaid) },
     past_30_day_term: vat3(totOverdue),
     ageing_buckets: Object.entries(buckets).map(([bucket, v]) => ({ bucket, ...vat3(v) })),
@@ -2832,7 +3298,15 @@ async function get_receipt_ageing() {
       past_term_excl_vat_zar: r2(r.overdue_excl), finance_scheduled_pending_zar: r2(r.finance_scheduled_pending) })),
     no_finance_record_at_all: { po_count: noFinCount, ...vat3(noFinTotal),
       note: 'Received but Finance has no record for the PO. May have been paid before the sync started — verify with Siva; not counted above.' },
-    data_quality: { deliveries_without_a_price: unvalued, deliveries_without_a_date: undated }
+    data_quality: { deliveries_without_a_price: unvalued, deliveries_without_a_date: undated,
+      deliveries_matched_to_their_line_through_the_batch_reference: batchFallback,
+      deliveries_valued_at_the_pos_first_line_price: firstLineNoRef + firstLineRefNotFound,
+      of_which_no_line_reference_on_the_delivery: firstLineNoRef,
+      of_which_line_reference_not_found_on_the_po: firstLineRefNotFound,
+      deliveries_on_a_po_line_with_no_price: ownLineNoPrice,
+      note: (firstLineNoRef + firstLineRefNotFound) > 0
+        ? `${firstLineNoRef + firstLineRefNotFound} delivery(ies) are valued at the PO's first line price — ${firstLineNoRef} have no line reference and ${firstLineRefNotFound} have a line reference that is on no line of their PO. Their value may be wrong where the PO has lines at different prices.`
+        : undefined }
   };
 }
 
@@ -2936,25 +3410,22 @@ async function get_po_reconciliation_summary() {
 }
 
 async function get_po_reconciliation_issues(outcome_filter) {
-  let query = supabase
-    .from('v_finance_po_reconciliation')
-    .select('po_base, pms_po_number, mapped_supplier, finance_net_paid_excl, '
-          + 'finance_pending, difference, credit_notes, finance_documents, outcome')
-    .limit(1000);
-
-  if (outcome_filter) {
-    query = query.eq('outcome', outcome_filter);
-  } else {
-    query = query.neq('outcome', 'MATCHED');
-  }
-
-  const { data, error } = await query;
-  if (error) return { error: `Query failed: ${error.message}` };
+  // 24-12-2026 (c): read in pages, ordered by po_base (the view has no id) —
+  // it was the first 1000 rows in no order. At most 1000 issues are listed;
+  // count is the full number and the result says when the list is shorter.
+  const { data, error } = await fetchAll('v_finance_po_reconciliation',
+    'po_base, pms_po_number, mapped_supplier, finance_net_paid_excl, '
+          + 'finance_pending, difference, credit_notes, finance_documents, outcome',
+    { order: 'po_base', mod: q => outcome_filter ? q.eq('outcome', outcome_filter) : q.neq('outcome', 'MATCHED') });
+  if (error) return { error };
+  const listCap = 1000;
 
   return {
     filter: outcome_filter || 'all non-MATCHED',
     count: data.length,
-    issues: data.map(r => ({
+    shown: data.length > listCap ? listCap : undefined,
+    gaps: data.length > listCap ? [`Only the first ${listCap} of ${data.length} issues are listed (in PO order).`] : undefined,
+    issues: data.slice(0, listCap).map(r => ({
       po_base:        r.po_base,
       pms_po_number:  r.pms_po_number,
       supplier:       r.mapped_supplier,
@@ -2969,10 +3440,10 @@ async function get_po_reconciliation_issues(outcome_filter) {
 }
 
 async function list_projects() {
-  const { data, error } = await supabase
-    .from('projects')
-    .select('project_name, product, status, budget, start_date, end_date, manager');
-  if (error) return { error: `Query failed: ${error.message}` };
+  // 24-12-2026 (c): read in pages, in id order
+  const { data, error } = await fetchAll('projects',
+    'project_name, product, status, budget, start_date, end_date, manager', { order: 'id' });
+  if (error) return { error };
   return { projects: data };
 }
 
@@ -3343,7 +3814,13 @@ async function query_data(args) {
     // Grouped totals: pull up to 5,000 matching rows and aggregate here
     if (args.group_by) {
       const cols = [args.group_by, ...sums].join(',');
-      const res = await fetchAll(source, cols, { order: args.group_by, mod: applyFilters, maxRows: 5000 });
+      // 24-12-2026 (third pass, F4): where the catalog shows the source has an
+      // id column it is the second order key, so no row is counted twice or
+      // missed between pages
+      const cat = await botCatalog();
+      const catT = cat && cat.get(source);
+      const hasId = !!(catT && Array.isArray(catT.columns) && catT.columns.includes('id')) && args.group_by !== 'id';
+      const res = await fetchAll(source, cols, { order: args.group_by, mod: q => hasId ? applyFilters(q).order('id') : applyFilters(q), maxRows: 5000 });
       if (res.error) return { error: res.error };
       const groups = {};
       for (const r of res.data) {
@@ -3717,9 +4194,10 @@ async function get_cashflow(args) {
 // sourcing, the gating line; plus every assembly's bands and the parts to
 // source. Read-only. The older RLL tools (v_rll_* views) are unchanged.
 async function bpResolveProject(arg) {
-  const { data, error } = await supabase.from('projects')
-    .select('project_name, product, target_qty, start_date, end_date, status').not('target_qty', 'is', null);
-  if (error) return { error: `Could not read projects: ${error.message}` };
+  // 24-12-2026 (c): read in pages, in id order
+  const { data, error } = await fetchAll('projects', 'project_name, product, target_qty, start_date, end_date, status',
+    { order: 'id', mod: q => q.not('target_qty', 'is', null) });
+  if (error) return { error: `Could not read projects: ${error}` };
   const list = (data || []).filter(p => num(p.target_qty) > 0);
   const q = String(arg || '').trim().toLowerCase();
   if (!q) return { candidates: list.map(p => p.project_name) };
@@ -3733,49 +4211,21 @@ async function bpResolveProject(arg) {
   return { candidates: (hit.length ? hit : list).map(p => p.project_name) };
 }
 
-async function get_build_progress(projectArg, showAll) {
-  const res = await bpResolveProject(projectArg);
-  if (res.error) return res;
-  if (!res.project) return { error: projectArg ? `More than one project (or none) fits "${projectArg}" — say which one.` : 'Say which project.',
-    projects_with_a_target: res.candidates };
-  const proj = res.project;
-  const name = proj.project_name;
-  const target = num(proj.target_qty);
-  const [prog, deps, rootRes] = await Promise.all([
-    fetchAll('v_build_progress', '*', { mod: q => q.eq('project_name', name), maxRows: 5000 }),
-    fetchAll('build_dependencies', '*', { order: 'sequence_no', maxRows: 2000 }),
-    proj.product ? supabase.from('build_roots').select('root_component_id').eq('product', proj.product).eq('active', true).limit(1)
-                 : Promise.resolve({ data: [] })
-  ]);
-  if (prog.error) return { error: prog.error };
-  const rows = prog.data || [];
-  if (!rows.length) return { error: `v_build_progress has no lines for project "${name}".` };
-  const gaps = [];
-  if (deps.error) gaps.push('Build Sequence rules could not be read — "holds up" names are missing.');
-  const depRows = deps.error ? [] : deps.data;
-
-  // parent names (labels only) and the top assembly
-  const have = new Set(rows.map(r => r.component_id).filter(Boolean));
-  const codes = [...new Set(rows.map(r => r.dependant_code).filter(c => c && !have.has(c)))];
-  const rootCode = rootRes && rootRes.data && rootRes.data[0] ? rootRes.data[0].root_component_id : null;
-  const lookCodes = [...new Set([...codes, rootCode].filter(Boolean))];
-  const parentNames = new Map();
-  let top = null;
-  if (lookCodes.length) {
-    const { data: si } = await supabase.from('stock_items')
-      .select('component_id, item_name, stock_code, stock_qty, qty_quarantine').in('component_id', lookCodes);
-    for (const s of si || []) {
-      parentNames.set(s.component_id, s.item_name);
-      if (s.component_id === rootCode && !top) {
-        const avail = Math.max(num(s.stock_qty) - num(s.qty_quarantine), 0);
-        top = { component_id: rootCode, dependant_code: null, item_name: s.item_name || rootCode, stock_code: s.stock_code || '',
-                available_qty: avail, raw_store_qty: avail, holding_qty: 0, in_process_qty: 0, on_order_qty: 0, _top: true };
-      }
-    }
-  }
-  if (!top && !rows.some(r => !r.dependant_code)) gaps.push('The top assembly (build_roots) could not be read — units assembled / buildable now / secured show 0.');
-
-  // ── model (same rules as the screen) ──
+// ── 24-12-2026 (third pass): ONE build ladder for every progress tool ───────
+// get_build_progress and the RLL contract tools (sub-builds completed /
+// hampering / priorities, guns assembled, project progress) count from this
+// one function, so they can never give different figures for the same
+// contract. It is the Matrix Production Progress screen's model
+// (frm_production_progress.py: _build_index, _wo_out_for, _moved,
+// _moved_up_only, _built, _capacity, _node_bands, the cards, _order_rows).
+//   rows        the contract's lines of v_build_progress (for RLL the lines
+//               of v_rll_build_progress are the same lines — Matrix note of
+//               28/10/2026)
+//   top         the top assembly from loadLadderExtras (or null)
+//   woMap       woOutMap() result map (or an empty Map)
+//   parentNames component_id -> item name, for labels only
+//   depRows     build_dependencies rows ("holds up" names only)
+function buildLadder(rows, top, woMap, parentNames, depRows, target) {
   const n0 = (v, d = 0) => (v === null || v === undefined || isNaN(Number(v))) ? d : Number(v);
   const byId = new Map(), children = new Map();
   for (const r of rows) {
@@ -3787,7 +4237,31 @@ async function get_build_progress(projectArg, showAll) {
   const cnt = new Map();
   for (const r of rows) if (!r.component_id) cnt.set(partKey(r), (cnt.get(partKey(r)) || 0) + 1);
   const shared = new Set([...cnt].filter(([, n]) => n > 1).map(([k]) => k));
-  for (const r of rows) { const phys = (r.raw_store_qty === null || r.raw_store_qty === undefined) ? r.available_qty : r.raw_store_qty; r._phys_qty = Math.max(n0(phys), 0); }
+  // 24-12-2026 (a) — 15/11/2026 (b), _wo_out_for: units of this line still
+  // out on an open Work Order of this product (issued, not yet built into the
+  // assembly). 0 for a shared line (one part on several lines) — never twice.
+  const isShared = r => !r.component_id && shared.has(partKey(r));
+  const woOutFor = r => {
+    if (!woMap || !woMap.size || isShared(r)) return 0;
+    const cid = String(r.component_id || '').trim();
+    if (cid) return Math.max(n0(woMap.get(`C|${cid}`)), 0);
+    return Math.max(n0(woMap.get(`P|${partKey(r)}`)), 0);
+  };
+  // + units of this line out on an open WO — their parts are inside them
+  for (const r of rows) { const phys = (r.raw_store_qty === null || r.raw_store_qty === undefined) ? r.available_qty : r.raw_store_qty; r._phys_qty = Math.max(n0(phys), 0) + woOutFor(r); }
+  // 24-12-2026 (a) — 15/11/2026, FINISHED GUNS COUNT IN THE BUILD LADDER
+  // (_build_index): the top assembly joins the ladder like any other parent
+  // (unless it is already a line of the view), so every line gets credit for
+  // what is inside the finished AND delivered units. Its own _phys_qty has
+  // no open-WO credit, as on the screen.
+  const topCid = String((top || {}).component_id || '').trim();
+  let ladderTop = '';                      // set when the top assembly was added here (it is not a line of the view)
+  if (top && topCid && !byId.has(topCid)) {
+    const phys = (top.raw_store_qty === null || top.raw_store_qty === undefined) ? top.available_qty : top.raw_store_qty;
+    top._phys_qty = Math.max(n0(phys), 0);
+    byId.set(topCid, top);
+    ladderTop = topCid;
+  }
   const movedUp = new Map();
   const mu = (k, path) => {
     if (movedUp.has(k)) return movedUp.get(k);
@@ -3800,16 +4274,23 @@ async function get_build_progress(projectArg, showAll) {
     movedUp.set(k, v); return v;
   };
   for (const k of byId.keys()) mu(k, new Set());
-  const isShared = r => !r.component_id && shared.has(partKey(r));
-  const moved = r => {
+  // 24-12-2026 (a) — 09/11/2026 (b), PARTS ALREADY INSIDE ASSEMBLIES
+  // (_moved_up_only): EVERY part with no component id — shared or not — gets
+  // qty per parent x (parent's physical stock + the parent's own moved up).
+  // (It was only the shared lines; a loose part showed as still needed while
+  // it was inside built assemblies.)
+  const movedUpOnly = r => {
     const cid = String(r.component_id || '').trim();
-    if (!cid && isShared(r)) {
+    if (!cid) {
       const parent = byId.get(String(r.dependant_code || '')); if (!parent) return 0;
       const req = n0(r.req_per_unit, 1) || 1;
-      return Math.max(req * (n0(parent._phys_qty) + moved(parent)), 0);
+      return Math.max(req * (n0(parent._phys_qty) + movedUpOnly(parent)), 0);
     }
     return cid ? Math.max(n0(movedUp.get(cid)), 0) : 0;
   };
+  // 24-12-2026 (a) — _moved of 15/11/2026 (b): already built into the
+  // assemblies above, plus what is out on an open WO on its way there
+  const moved = r => movedUpOnly(r) + woOutFor(r);
   const parentLabel = r => { const c = String(r.dependant_code || ''); const p = byId.get(c); return p && p.item_name ? String(p.item_name) : (parentNames.get(c) || c); };
   const lineName = r => isShared(r) ? `${r.item_name || ''} · in ${parentLabel(r)}` : String(r.item_name || '');
   const builtOf = r => Math.max(n0(r.available_qty), 0) + moved(r);
@@ -3833,7 +4314,8 @@ async function get_build_progress(projectArg, showAll) {
   const heldUpBy = (part, limit = 4) => {
     const cid = part.component_id ? String(part.component_id) : '', pc = part.dependant_code ? String(part.dependant_code) : '';
     let start = '';
-    if (pc && byId.has(pc)) start = pc; else if (cid && byId.has(cid) && isAssembly(byId.get(cid))) start = cid;
+    // (the top assembly added for the ladder is not a "holds up" start — names as before)
+    if (pc && pc !== ladderTop && byId.has(pc)) start = pc; else if (cid && byId.has(cid) && isAssembly(byId.get(cid))) start = cid;
     if (!start) return '';
     const waiters = new Map();
     for (const d of depRows) { const p = d.depends_on_component_id ? String(d.depends_on_component_id) : '', c = d.component_id ? String(d.component_id) : ''; if (p && c) { if (!waiters.has(p)) waiters.set(p, []); waiters.get(p).push(c); } }
@@ -3862,10 +4344,11 @@ async function get_build_progress(projectArg, showAll) {
   const asm = rows.filter(isAssembly);
   const asmPct = asm.length && target > 0 ? Math.round(asm.reduce((s, r) => s + Math.min(builtOf(r), target), 0) / (asm.length * target) * 100) : null;
   const real = rows.filter(r => r.build_status !== 'CONTAINER');
-  let gating = null;
+  let gating = null, gatingRow = null;
   if (real.length) {
     const cover = r => { const need = n0(r.need_total); return need > 0 ? builtOf(r) / need : 1; };
     let lim = real[0]; for (const r of real) if (cover(r) < cover(lim)) lim = r;
+    gatingRow = lim;
     const held = heldUpBy(lim), mv = moved(lim);
     gating = `${lineName(lim)} — ${Math.floor(n0(lim.available_qty))} of ${Math.floor(n0(lim.need_total))} in store`
       + (mv > 0 ? ` (+${Math.floor(mv)} already built into assemblies)` : '') + (held ? `; holds up ${held}` : '');
@@ -3879,14 +4362,125 @@ async function get_build_progress(projectArg, showAll) {
     return { built: Math.floor(b), buildable_now: Math.floor(Math.max(rd - b, 0)), in_process: Math.floor(Math.max(wp - rd, 0)),
              on_order: Math.floor(Math.max(od - wp, 0)), no_cover: Math.floor(Math.max(target - od, 0)) };
   };
+  return { byId, children, isShared, woOutFor, moved, movedUpOnly, builtOf, capacity, isAssembly, heldUpBy, parentLabel, lineName,
+    roots, root, built, buildable, secured, orderRows, orderOf: new Map(orderRows.map(x => [x.r, x])), toSource, asm, asmPct, real,
+    gating, gatingRow, bands };
+}
+
+// What the ladder needs besides the view lines: the top assembly of the
+// product (build_roots -> stock_items; store stock less quarantine PLUS the
+// units dispatched to the customer on this contract), the open-Work-Order
+// map, and the names of parents that are not lines of the view. A read that
+// fails leaves the count as it was without it and writes a plain line into
+// gaps that names the table that failed (24-12-2026 third pass, F6).
+// 24-12-2026 (fourth pass, T1): the reads that need nothing but the project
+// (build_roots, final_dispatches, the open-WO chain) are STARTED here, at the
+// same moment as the view read, instead of after it. Their read notes are
+// held and handed over in loadLadderExtras, so notes keep their order.
+function startLadderExtras(product, projectName) {
+  const notes = [];
+  const st = _readNotes.run(notes, () => ({
+    rootP: product ? dbRead('build_roots', () => supabase.from('build_roots').select('root_component_id').eq('product', product).eq('active', true).limit(1))
+                   : Promise.resolve({ data: [] }),
+    delP: deliveredQty(projectName),
+    woP: woOutMap(product)
+  }));
+  for (const p of [st.rootP, st.delP, st.woP]) Promise.resolve(p).catch(() => {});   // a caller that returns early leaves no unhandled failure
+  return { ...st, notes };
+}
+async function loadLadderExtras(product, projectName, rows, gaps, started) {
+  const st = started || startLadderExtras(product, projectName);
+  const readErr = (table, e) => e.db_timeout ? e.message : `Query on ${table} failed: ${e.message}`;
+  // the top-assembly / parent-name read needs only build_roots and the view
+  // lines, so it does not wait for the dispatches or the work orders
+  const rootRes = await st.rootP;
+
+  // parent names (labels only) and the top assembly
+  const have = new Set(rows.map(r => r.component_id).filter(Boolean));
+  const codes = [...new Set(rows.map(r => r.dependant_code).filter(c => c && !have.has(c)))];
+  const rootCode = rootRes && !rootRes.error && rootRes.data && rootRes.data[0] ? rootRes.data[0].root_component_id : null;
+  const lookCodes = [...new Set([...codes, rootCode].filter(Boolean))];
+  const siP = lookCodes.length ? dbRead('stock_items', () => supabase.from('stock_items')
+      .select('component_id, item_name, stock_code, stock_qty, qty_quarantine').in('component_id', lookCodes)) : null;
+  if (siP) Promise.resolve(siP).catch(() => {});
+  const [del, wo] = await Promise.all([st.delP, st.woP]);
+  for (const n of st.notes) noteRead(n);
+  // the screen counts as before when one of these reads fails; so does the
+  // bot, and it says so.
+  if (del.error) gaps.push(`Units delivered to the customer (final_dispatches) could not be read (${del.error}) — units assembled is counted from store stock only, as before.`);
+  if (wo.error) gaps.push(`Open Work Orders could not be read (${wo.error}) — units still out on an open Work Order are not counted as built, as before.`);
+
+  const parentNames = new Map();
+  let top = null, siError = null;
+  if (lookCodes.length) {
+    const { data: si, error: siErr } = await siP;
+    if (siErr) siError = readErr('stock_items', siErr);
+    for (const s of si || []) {
+      parentNames.set(s.component_id, s.item_name);
+      if (s.component_id === rootCode && !top) {
+        // 24-12-2026 (a) — _top_assembly_row of 01/12/2026: store stock (less
+        // quarantine) PLUS the units dispatched to the customer on this contract
+        const in_store = Math.max(num(s.stock_qty) - num(s.qty_quarantine), 0);
+        const delivered = del.qty;
+        const avail = in_store + delivered;
+        top = { component_id: rootCode, dependant_code: null, item_name: s.item_name || rootCode, stock_code: s.stock_code || '',
+                available_qty: avail, raw_store_qty: avail, holding_qty: 0, in_process_qty: 0, on_order_qty: 0, _top: true,
+                _in_store: in_store, _delivered: delivered };
+      }
+    }
+  }
+  if (!top) {
+    const effect = rows.some(r => !r.dependant_code)
+      ? 'units delivered to the customer and the units inside finished units are not counted.'
+      : 'units assembled / buildable now / secured show 0, and units delivered to the customer are not counted.';
+    if (rootRes && rootRes.error) gaps.push(`The top assembly of ${product} could not be read from build_roots (${readErr('build_roots', rootRes.error)}) — ${effect}`);
+    else if (!rootCode) gaps.push(`No active top assembly is set in build_roots for ${product || 'this project (it has no product)'} — ${effect}`);
+    else if (siError) gaps.push(`The top assembly ${rootCode} could not be read from stock_items (${siError}) — ${effect}`);
+    else gaps.push(`The top assembly ${rootCode} (build_roots) was not found in stock_items — ${effect}`);
+  } else if (siError) gaps.push(`Parent names could not be read from stock_items (${siError}).`);
+  return { top, woMap: wo.map, parentNames, rootCode };
+}
+
+async function get_build_progress(projectArg, showAll) {
+  const res = await bpResolveProject(projectArg);
+  if (res.error) return res;
+  if (!res.project) return { error: projectArg ? `More than one project (or none) fits "${projectArg}" — say which one.` : 'Say which project.',
+    projects_with_a_target: res.candidates };
+  const proj = res.project;
+  const name = proj.project_name;
+  const target = num(proj.target_qty);
+  const started = startLadderExtras(proj.product, name);   // 24-12-2026 (fourth pass, T1): side by side with the view read
+  const [prog, deps] = await Promise.all([
+    fetchAll('v_build_progress', '*', { mod: q => PROGRESS_ORDER(q.eq('project_name', name)), maxRows: 5000 }),
+    fetchAll('build_dependencies', '*', { mod: DEPS_ORDER, maxRows: 2000 })
+  ]);
+  if (prog.error) return { error: prog.error };
+  const rows = prog.data || [];
+  if (!rows.length) return { error: `v_build_progress has no lines for project "${name}".` };
+  const gaps = [];
+  if (deps.error) gaps.push(`Build Sequence rules (build_dependencies) could not be read (${deps.error}) — "holds up" names are missing.`);
+  const depRows = deps.error ? [] : deps.data;
+  // 24-12-2026 (a): + units dispatched on this contract, + units out on open WOs
+  const X = await loadLadderExtras(proj.product, name, rows, gaps, started);
+  const top = X.top;
+  const L = buildLadder(rows, top, X.woMap, X.parentNames, depRows, target);
+  const { built, buildable, secured, toSource, asm, asmPct, gating, bands, lineName, heldUpBy } = L;
+  const n0 = (v, d = 0) => (v === null || v === undefined || isNaN(Number(v))) ? d : Number(v);
   const assemblies = asm.filter(r => r.build_status !== 'CONTAINER').map(r => ({ assembly: lineName(r), ...bands(r),
       holds_up: heldUpBy(r, 3) || undefined }))
     .sort((a, b) => (a.built - b.built) || String(a.assembly).localeCompare(String(b.assembly)));
   const cap = showAll ? 200 : 15;
+  // 24-12-2026 (a): how many of the assembled units are already delivered
+  const deliv = Math.floor(n0((top || {})._delivered));
   const out = {
     project: name, product: proj.product || null, target: target,
+    // 24-12-2026 (third pass): the project's status and dates, so a finished contract is answered as history
+    status: proj.status || null, start_date: proj.start_date || null, end_date: proj.end_date || null,
+    history_note: isCompletedStatus(proj.status) ? 'This contract is marked Completed in Matrix — these figures are HISTORY for a finished contract, not work in progress.' : undefined,
     project_dates: { start: proj.start_date || null, end: proj.end_date || null },
-    cards: { units_assembled: `${Math.floor(built)} / ${target}`, assembly_completion_pct: asmPct,
+    cards: { units_assembled: `${Math.floor(built)} / ${target}`,
+      units_assembled_label: deliv <= 0 ? 'Units assembled' : `Units assembled — ${deliv} delivered to customer`,
+      delivered_to_customer: deliv, assembly_completion_pct: asmPct,
       buildable_now: `${Math.floor(buildable)} / ${target}`, secured_incl_wip_and_on_order: `${Math.floor(secured)} / ${target}`,
       lines_needing_sourcing: toSource.length },
     gating_line: gating,
@@ -3897,7 +4491,8 @@ async function get_build_progress(projectArg, showAll) {
       on_order: Math.floor(n0(x.r.on_order_qty)), short: Math.floor(x.src),
       eta: x.r.supplier_latest_eta ? String(x.r.supplier_latest_eta).slice(0, 10) : null, eta_passed: !!x.r.eta_overdue })),
     basis: 'Same method and view as the Matrix Production Progress screen (v_build_progress): complete SETS counted from the top '
-      + 'assembly down, built = in store + already built into the assembly above. Material position only — not build time.',
+      + 'assembly down, built = in store + already built into the assembly above + still out on an open Work Order. '
+      + 'Units dispatched to the customer on this contract count as assembled. Material position only — not build time.',
     gaps
   };
   return capPayload(out, 'assemblies');
@@ -4123,22 +4718,64 @@ async function get_bluecard_answers(args) {
   const BC_BUILD_COLS = 'id,card_type,launcher_serial,sight_serial,status,contract_name,created_at,completed_at,'
     + 'operator_number,qa_operator,trolley_number,trolley_position,checks';
   const BC_RESULT_COLS = 'unit_serial,card_type,item_id,result,remarks,inspected_by,inspected_at';
+  // 24-12-2026 (d): the one extra try of a read cut off on time is now made
+  // inside fetchAll (every page), so it is not repeated here.
   const bcRead = async (table, cols, opts) => {
     let res = await fetchAll(table, cols, opts);
-    if (res.error && /timeout|57014/i.test(res.error)) res = await fetchAll(table, cols, opts);
     if (res.error && /does not exist|42703|PGRST204|could not find/i.test(res.error)) res = await fetchAll(table, '*', opts);
     return res;
   };
-  const [bRes, fRes, pRes] = await Promise.all([
-    bcRead('weapon_builds', BC_BUILD_COLS, { mod: byType, order: 'id', maxRows: 6000 }),
+  // 24-12-2026 (c): with a serial, the FAT and PDI rows are filtered IN THE
+  // DATABASE (they were all read and filtered afterwards). The build cards are
+  // read first; the FAT / PDI read then asks only for unit serials that fit
+  // the serial asked for, or that belong to a build card that fits it. The
+  // pattern allows any characters between the letters and digits, so it finds
+  // at least everything the comparison below accepts ("RLL 260126" = 260126).
+  // More than 20 fitting cards: no serial filter, read as before.
+  // card_type was already filtered in the database. contract is only on the
+  // build card (not on the FAT / PDI rows) and stays a filter after the read.
+  // If the narrow read fails with anything but the 3-second limit, the read is
+  // made exactly as it was before (no serial filter) and the result says so.
+  let resultFilter = null;
+  const narrowFailed = [];
+  const resultRead = async table => {
     // stable paging: one row per unit + item
-    bcRead('weapon_fat_results', BC_RESULT_COLS, { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 }),
-    bcRead('weapon_pdi_results', BC_RESULT_COLS, { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 })
-  ]);
+    const full = { mod: q => byType(q).order('unit_serial').order('item_id'), maxRows: 20000 };
+    if (!resultFilter) return bcRead(table, BC_RESULT_COLS, full);
+    const res = await bcRead(table, BC_RESULT_COLS, { mod: q => resultFilter(byType(q)).order('unit_serial').order('item_id'), maxRows: 20000 });
+    if (!res.error || /3-second limit/.test(res.error)) return res;
+    narrowFailed.push(`The read of ${table} for this serial only failed (${res.error}) — the full read was used instead.`);
+    return bcRead(table, BC_RESULT_COLS, full);
+  };
+  const buildRead = bcRead('weapon_builds', BC_BUILD_COLS, { mod: byType, order: 'id', maxRows: 6000 });
+  let bRes, fRes, pRes;
+  if (serialQ) {
+    bRes = await buildRead;
+    if (bRes.error) return { error: `Could not read the build cards: ${bRes.error}` };
+    const fit = new Set();
+    for (const b of bRes.data || []) {
+      const s = bcCardType(b.card_type) === 'GRN40' ? (b.sight_serial || b.launcher_serial) : (b.launcher_serial || b.sight_serial);
+      if (!s || !bcNorm(s)) continue;
+      if (bcNorm(s).includes(serialQ) || bcNorm(b.launcher_serial).includes(serialQ) || bcNorm(b.sight_serial).includes(serialQ)) fit.add(bcNorm(s));
+    }
+    if (fit.size <= 20) {
+      const pattern = n => '*' + n.split('').join('*') + '*';
+      const either = [...new Set([serialQ, ...fit])].map(n => `unit_serial.ilike.${pattern(n)}`).join(',');
+      resultFilter = q => q.or(either);
+    }
+    [fRes, pRes] = await Promise.all([resultRead('weapon_fat_results'), resultRead('weapon_pdi_results')]);
+  } else {
+    [bRes, fRes, pRes] = await Promise.all([buildRead, resultRead('weapon_fat_results'), resultRead('weapon_pdi_results')]);
+  }
   if (bRes.error) return { error: `Could not read the build cards: ${bRes.error}` };
   const gaps = [];
   if (fRes.error) gaps.push(`FAT results could not be read: ${fRes.error}`);
   if (pRes.error) gaps.push(`PDI results could not be read: ${pRes.error}`);
+  gaps.push(...narrowFailed);
+  // 24-12-2026 (c): a read that stopped at its row limit is said, with what it means
+  if (bRes.capped) gaps.push(`Only the first ${bRes.data.length} build cards were read (row limit) — units after that are missing from this answer.`);
+  if (fRes.capped) gaps.push(`Only the first ${fRes.data.length} FAT result rows were read (row limit) — the FAT answers of some units are missing, so they can show as "not answered" when they were answered. Ask per serial or per card type for a complete answer.`);
+  if (pRes.capped) gaps.push(`Only the first ${pRes.data.length} PDI result rows were read (row limit) — the PDI answers of some units are missing, so they can show as "not answered" when they were answered. Ask per serial or per card type for a complete answer.`);
 
   // one unit per card type + serial (guns by launcher serial, GRN40 by sight serial)
   const units = new Map();
@@ -4359,14 +4996,15 @@ const TOOL_SOURCES = {
   get_unit_component_cost:       ['stock_items', 'build_items', 'po_lines', 'supplier_po', 'component_pricing'],
   get_supplier_performance:      ['po_lines', 'supplier_po', 'po_deliveries', 'rejection_tracking', 'service_orders'],
   get_time_lost:                 ['po_deliveries', 'service_orders', 'rejection_tracking', 'po_lines', 'supplier_po', 'stock_items', 'component_movements', 'v_rll_build_readiness', 'v_grn40_build_readiness', 'projects'],
+  // 24-12-2026 (a)/(b): + final_dispatches, build_roots, stock_items (RLL model), work_orders / work_order_lines (build progress)
   get_changes:                   ['production_snapshots'],
-  get_rll_units_built:           ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'weapon_serials'],
-  get_sub_builds_completed:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects'],
-  get_sub_builds_hampering:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects'],
-  get_sub_build_priorities:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects'],
+  get_rll_units_built:           ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items', 'weapon_serials'],
+  get_sub_builds_completed:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items'],
+  get_sub_builds_hampering:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items'],
+  get_sub_build_priorities:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items'],
   get_project_progress:          ['v_rll_build_progress', 'projects'],
   get_rll_deadline_risk:         ['v_rll_build_readiness', 'stock_items', 'part_lead_times', 'projects'],
-  get_open_work_orders:          ['work_orders', 'service_orders'],
+  get_open_work_orders:          ['work_orders', 'service_orders', 'projects'],
   get_open_po_value:             ['v_po_payables', 'v_finance_po_reconciliation'],
   get_payables_summary:          ['v_po_payables'],
   get_prepaid_limbo:             ['v_po_payables'],
@@ -4379,7 +5017,7 @@ const TOOL_SOURCES = {
   list_projects:                 ['projects'],
   get_part_position:             ['po_lines', 'supplier_po', 'po_deliveries', 'rejection_tracking', 'stock_items', 'service_orders', 'annealing_batches', 'work_orders', 'component_movements'],
   get_bluecard_answers:          ['weapon_builds', 'weapon_fat_results', 'weapon_pdi_results'],
-  get_build_progress:            ['v_build_progress', 'build_dependencies', 'build_roots', 'stock_items', 'projects'],
+  get_build_progress:            ['v_build_progress', 'build_dependencies', 'build_roots', 'stock_items', 'projects', 'final_dispatches', 'work_orders', 'work_order_lines'],
   get_production_plan:           ['production_plan_activities', 'production_plan_meta'],
   get_paint_costing:             ['consumable_invoices', 'v_paint_standard_per_unit', 'v_paint_usage_check', 'finishing_bom', 'consumable_project_allocations'],
   get_cashflow:                  ['cf_months', 'cf_sections', 'cf_groups', 'cf_lines', 'cf_entries', 'cf_bank_accounts', 'cf_bank_balances', 'cf_settings'],
@@ -4396,6 +5034,7 @@ const SOURCE_LABELS = {
   production_snapshots: 'daily production snapshots', annealing_batches: 'annealing batches',
   weapon_builds: 'Blue Card build cards', weapon_fat_results: 'Blue Card FAT', weapon_pdi_results: 'Blue Card PDI',
   v_build_progress: 'Production Progress', build_roots: 'top assemblies',
+  final_dispatches: 'final dispatches to the customer', work_order_lines: 'work order lines',
   production_plan_activities: 'Production Plan', production_plan_meta: 'Production Plan end dates',
   cf_months: 'Cashflow', cf_sections: 'Cashflow', cf_groups: 'Cashflow', cf_lines: 'Cashflow', cf_entries: 'Cashflow',
   cf_bank_accounts: 'Cashflow bank balances', cf_bank_balances: 'Cashflow bank balances', cf_settings: 'Cashflow',
@@ -4439,7 +5078,15 @@ async function runTool(name, input, who, admin, pin) {
     if (!acc.ok) return { restricted: true, say: acc.say, error: 'Restricted — nothing was read.',
       _meta: { tool: name, data_read_at: saClock() + ' SAST', sources: [], tables: [] } };
   }
-  const out = await runToolCore(name, input || {});
+  // 24-12-2026 (c): read notes of this tool call (a list cut at its row
+  // limit, a side read that failed) go into the result's gaps
+  const readNotes = [];
+  let out = await _readNotes.run(readNotes, () => runToolCore(name, input || {}));
+  if (readNotes.length && out && typeof out === 'object' && !Array.isArray(out)) {
+    if (out.gaps === undefined || out.gaps === null) out = { ...out, gaps: readNotes };
+    else if (Array.isArray(out.gaps)) out = { ...out, gaps: [...out.gaps, ...readNotes.filter(n => !out.gaps.includes(n))] };
+    else out = { ...out, read_limits: readNotes };
+  }
   const tables = (name === 'query_data' || name === 'list_data_sources')
     ? [input && input.source].filter(Boolean) : (TOOL_SOURCES[name] || []);
   const meta = { tool: name, data_read_at: saClock() + ' SAST',
@@ -4453,15 +5100,15 @@ async function runToolCore(name, input) {
     if (name === 'get_grn40_shortfall')           return await get_grn40_shortfall(input.qty || 1);
     if (name === 'get_unit_component_cost')       return await get_unit_component_cost(input.product, input.show_all === true, input.assembly, input.qty);
     if (name === 'get_supplier_performance')      return await get_supplier_performance(input.supplier, input.days_back, input.show_all === true);
-    if (name === 'get_time_lost')                 return await get_time_lost(input.product, input.show_all === true);
+    if (name === 'get_time_lost')                 return await get_time_lost(input.product, input.show_all === true, input.project);
     if (name === 'get_changes')                   return await get_changes(input.product, input.days_back);
-    if (name === 'get_rll_units_built')           return await get_rll_units_built();
-    if (name === 'get_sub_builds_completed')      return await get_sub_builds_completed();
-    if (name === 'get_sub_builds_hampering')      return await get_sub_builds_hampering();
-    if (name === 'get_sub_build_priorities')      return await get_sub_build_priorities();
-    if (name === 'get_project_progress')          return await get_project_progress();
-    if (name === 'get_rll_deadline_risk')         return await get_rll_deadline_risk(input.qty, input.show_all === true);
-    if (name === 'get_open_work_orders')          return await get_open_work_orders(input.project_name);
+    if (name === 'get_rll_units_built')           return await get_rll_units_built(input.project);
+    if (name === 'get_sub_builds_completed')      return await get_sub_builds_completed(input.project);
+    if (name === 'get_sub_builds_hampering')      return await get_sub_builds_hampering(input.project);
+    if (name === 'get_sub_build_priorities')      return await get_sub_build_priorities(input.project);
+    if (name === 'get_project_progress')          return await get_project_progress(input.project);
+    if (name === 'get_rll_deadline_risk')         return await get_rll_deadline_risk(input.qty, input.show_all === true, input.project);
+    if (name === 'get_open_work_orders')          return await get_open_work_orders(input.project_name, input.project);
     if (name === 'get_open_po_value')             return await get_open_po_value();
     if (name === 'get_payables_summary')          return await get_payables_summary(input.project_name);
     if (name === 'get_prepaid_limbo')             return await get_prepaid_limbo();
@@ -4538,6 +5185,9 @@ async function mailReview({ who, question, answer, toolsUsed, outcome, ms, unver
   } catch (e) { console.log(`[${tag}] review e-mail not sent: ${e.message}`); return 'failed'; }
 }
 
+// 24-12-2026 (f)
+const CUT_OFF_NOTE = '⚠ This answer was cut off at the length limit — it is not complete. '
+  + 'Ask for "the rest", or ask a narrower question (one contract, one part, fewer rows).';
 const LIMIT_TEXT = ms => ms >= 60000 ? `${Math.round(ms / 60000)} minutes` : `${Math.round(ms / 1000) + 4} seconds`;
 
 async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 'chat', financePin = null }) {
@@ -4569,7 +5219,8 @@ async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 
     const todayStr = new Date().toISOString().slice(0, 10);
     const system = [
       { type: 'text', text: SYSTEM_PROMPT, cache_control: { type: 'ephemeral' } },
-      { type: 'text', text: `TODAY'S DATE: ${todayStr}. Days remaining to the 2026 400 RLL delivery deadline (${DEADLINE_400}): ${daysUntil(DEADLINE_400)}.` }
+      // 24-12-2026 (b): no contract or deadline is fixed here any more
+      { type: 'text', text: `TODAY'S DATE: ${todayStr}. The RLL contract in production, its target and its end date (and the days remaining to it) are read from Matrix by the RLL tools — take them from the tool result's contract block.` }
     ];
     const tools = TOOLS.map((t, k) => k === TOOLS.length - 1 ? { ...t, cache_control: { type: 'ephemeral' } } : t);
 
@@ -4616,7 +5267,18 @@ async function runConversation({ messages, user, budgetMs, maxRounds = 8, tag = 
       }
       console.log(`[${tag}] done in ${elapsed()}ms`);
       let answerText = (data.content || []).filter(c => c.type === 'text').map(c => c.text).join('\n');
+      // 24-12-2026 (f): an answer the model had to stop at the length limit
+      // (stop_reason max_tokens) is NOT a complete answer — the code says so
+      // on the answer itself, in the reply and in the logged answer. The
+      // outcome stays 'answered' (no new outcome value is introduced).
+      const cutOff = !data.error && data.stop_reason === 'max_tokens';
       const outcome = data.error ? 'api_error' : 'answered';
+      if (cutOff) {
+        if (!Array.isArray(data.content)) data.content = [];
+        const tb = data.content.find(c => c.type === 'text');
+        if (tb) tb.text = String(tb.text || '') + '\n\n' + CUT_OFF_NOTE; else data.content.push({ type: 'text', text: CUT_OFF_NOTE });
+        answerText += (answerText ? '\n\n' : '') + CUT_OFF_NOTE;
+      }
       if (!data.error && unverifiedTools(toolsUsed).length && Array.isArray(data.content)) {
         // the chat page shows the FIRST text block, so the line goes onto that block
         const tb = data.content.find(c => c.type === 'text');
@@ -4675,7 +5337,7 @@ exports.handler = async function (event) {
     if (body.mode === 'snapshot') {
       const products = Array.isArray(body.products) && body.products.length ? body.products : ['RLL'];
       const results = [];
-      for (const p of products) results.push(await saveSnapshot(p));
+      for (const p of products) results.push(await saveSnapshot(p, body.project));
       return json({ mode: 'snapshot', results, ms: elapsed() });
     }
     if (!body.tool || !TOOL_SOURCES[body.tool] && !['query_data', 'list_data_sources', 'find_data'].includes(body.tool))
