@@ -45,6 +45,14 @@
 //   (COMPLETED / NOT COMPLETED, values, rework notes), FAT and PDI items
 //   (PASS / FAIL, remarks), who answered each and when. Reads weapon_builds,
 //   weapon_fat_results and weapon_pdi_results. Read-only; nothing else changed.
+// 26-12-2026 (Gerhard approved, from the preview test):
+//   * get_build_progress chooses the contract by the same rule as the RLL
+//     tools: a name that fits several contracts means the one still running
+//     ("RLL" -> the running RLL contract, no question about a finished one).
+//   * Assembly completion is given as its own card, not after the unit count.
+//   * Prompt: the Matrix stock rules of 26-12-2026 (one stock total, On Order
+//     and With Supplier outside it, On Rej is information, low-stock rule).
+//   Nothing else changed.
 // 16-11-2026: added get_build_progress — Production Progress for ANY project
 //   (RLL, XRGL40, GRN40) from v_build_progress, the same method as the Matrix
 //   Production Progress screen; and get_production_plan — Louis's Production
@@ -306,6 +314,28 @@ STOCK/BUILD READINESS RULES:
 - "Holding Store WIP" = parts mid-process (machining, anodizing, external
   service) — not yet usable. Action: chase the process step, not a new PO.
 - "On Order" = not yet received — informational only, never counts as available.
+- MATRIX STOCK FIGURES (rules of 26-12-2026 — the Stock Position, Global
+  Stock View, Stock View and Stock Count screens all follow them):
+  * STOCK TOTAL of a part = everything AT RIPPEL: in store + Holding +
+    in process + at service (ESO/LSO) + out for assembly on open Work
+    Orders + rejected awaiting a decision. On Order and With Supplier are
+    shown NEXT to the total and are NEVER part of it.
+  * "In Store" is the stock figure itself (stock_items.stock_qty). Rejected
+    parts are NEVER booked into a store (QC books the accepted quantity
+    only), so NEVER take rejections off a stock figure.
+  * "Rejected" / "On Rej" = delivery rejections at Rippel awaiting a
+    decision (status Open or Rework). "With Supplier" = rejected parts sent
+    back for rework or replacement whose return is not recorded yet (status
+    Supplier Rework Pending / Replacement Pending). A Resolved rejection is
+    neither. Never use the original rejected quantity for what is still out.
+  * LOW STOCK, per stock row, on the In Store figure: nothing in store =
+    CRITICAL; no level set (stock_level 0 or empty) = OK, never "low";
+    below the level = LOW; exactly on the level = AT LEVEL; above = OK. A
+    level of 5 is a real level. The dashboard Low Stock report lists only
+    parts BELOW their level.
+  * For the quantity and whereabouts of ONE part always use
+    get_part_position (rule below); these rules are for stock lists and
+    totals read with query_data.
 - Parent-assembly partial coverage: if a parent has some units built on the
   shelf, child parts only need to cover the parent's REMAINING gap.
 - If parent fully covers the need, child shortages are not real blockers.
@@ -469,6 +499,14 @@ BUILD PROGRESS AND THE PRODUCTION PLAN — ALL PROJECTS:
   The four RLL questions above keep their own tools.
   Give the cards first, then the gating line, then assemblies or parts to
   source as asked. It is the MATERIAL position (sets), never build time.
+  The screen has FIVE cards; give each on its own line: Units assembled
+  (n / target), Assembly completion (%), Buildable now, Secured incl. WIP
+  and on order, Lines needing sourcing. Assembly completion measures the
+  sub-assemblies — NEVER write it in brackets after the unit count
+  ("363 / 1100 (45%)" is wrong: 363 of 1100 is not 45%).
+  When the result has project_chosen_as, say in one line which contract was
+  used and that the finished one(s) named in completed_contracts_also_fitting
+  can be asked for by name.
 - "Are we on target", "what is behind / urgent", "what is planned this week
   / next week", "what is Louis's plan for XRGL" -> get_production_plan
   (project optional — all plan projects if none named). Lead with the on
@@ -4208,6 +4246,19 @@ async function bpResolveProject(arg) {
     if (prod) hit = list.filter(p => String(p.project_name).toUpperCase().includes(prod) || String(p.product || '').toUpperCase().includes(prod));
   }
   if (hit.length === 1) return { project: hit[0] };
+  // 26-12-2026: the same rule as rllProject(). A word such as "RLL" fits a
+  // finished contract and the running one: when exactly one of the
+  // contracts that fit is still
+  // running, that is the one meant. A finished contract is still answered,
+  // as history, when its own name is given (the exact / single-fit cases
+  // above). Only several RUNNING contracts make the bot ask.
+  if (hit.length > 1) {
+    const running = hit.filter(p => !isCompletedStatus(p.status));
+    if (running.length === 1) return { project: running[0],
+      chosen: `the only contract in production that fits "${String(arg).trim()}" (not Completed)`,
+      also_fits_completed: hit.filter(p => isCompletedStatus(p.status)).map(p => p.project_name) };
+    if (running.length > 1) return { candidates: running.map(p => p.project_name) };
+  }
   return { candidates: (hit.length ? hit : list).map(p => p.project_name) };
 }
 
@@ -4474,6 +4525,9 @@ async function get_build_progress(projectArg, showAll) {
   const deliv = Math.floor(n0((top || {})._delivered));
   const out = {
     project: name, product: proj.product || null, target: target,
+    // 26-12-2026: how the contract was chosen when the name fitted several
+    project_chosen_as: res.chosen || undefined,
+    completed_contracts_also_fitting: (res.also_fits_completed && res.also_fits_completed.length) ? res.also_fits_completed : undefined,
     // 24-12-2026 (third pass): the project's status and dates, so a finished contract is answered as history
     status: proj.status || null, start_date: proj.start_date || null, end_date: proj.end_date || null,
     history_note: isCompletedStatus(proj.status) ? 'This contract is marked Completed in Matrix — these figures are HISTORY for a finished contract, not work in progress.' : undefined,
@@ -4481,6 +4535,8 @@ async function get_build_progress(projectArg, showAll) {
     cards: { units_assembled: `${Math.floor(built)} / ${target}`,
       units_assembled_label: deliv <= 0 ? 'Units assembled' : `Units assembled — ${deliv} delivered to customer`,
       delivered_to_customer: deliv, assembly_completion_pct: asmPct,
+      // 26-12-2026: its own card on the screen — never written next to the unit count
+      assembly_completion_label: 'Assembly completion (sub-assemblies built against target — a SEPARATE card, NOT the share of units assembled)',
       buildable_now: `${Math.floor(buildable)} / ${target}`, secured_incl_wip_and_on_order: `${Math.floor(secured)} / ${target}`,
       lines_needing_sourcing: toSource.length },
     gating_line: gating,
