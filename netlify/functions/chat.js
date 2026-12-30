@@ -168,6 +168,18 @@
 //   Rules added to the prompt for these, for creating contracts in one place
 //   and for the contract end date coming from the Production Project Plan.
 //   Read-only as before. No other tool or rule changed.
+// 30-12-2026 (b) (Gerhard, after the first answers on the live bot: "yes go
+//   ahead, otherwise we might forget to fix later") — WORDING ONLY, no figure
+//   and no read changed:
+//   * A "?" guide's steps are given word for word, not shortened or merged.
+//   * A guide names its screen by file and area only: the bot may not make
+//     up a menu or a menu path for it.
+//   * When only part of a list was handed over (rows_shown below
+//     rows_total), a statement about "all" of them may come from the summary
+//     counts only — it had said that all 35 parts without a lead time have no
+//     supplier, having seen 15.
+//   * Build Progress reads no lead times and no suppliers: the bot may not
+//     say anything about them from that answer.
 // ============================================================
 
 const { createClient } = require('@supabase/supabase-js');
@@ -728,7 +740,27 @@ slips wait for QC" → get_castings_status.
   signature until QC open and sign it.
 - An X-ray fail is rejected against Vestcast, not Gammex.
 - For the other castings and for castings that went the old way, say that
-  the Castings Process screen (Overview and tab 3) shows them.`;
+  the Castings Process screen (Overview and tab 3) shows them.
+
+SAY ONLY WHAT THE ANSWER HOLDS (30-12-2026 b):
+- A list that was cut: when rows_shown is less than rows_total you were given
+  only the first rows. Say something about ALL of them only from the summary
+  counts (parts_to_order, with_no_lead_time, past_their_order_by_date, the
+  colour counts). Never say that "all" or "most" of them have no supplier,
+  no order, no date or anything else you only saw on the rows shown — say it
+  of the rows shown, or ask for the rest first.
+- get_build_progress reads NO lead times and NO suppliers. Say nothing about
+  lead times or suppliers from that answer, and do not carry them over from
+  an earlier answer as if this one reported them. For lead times use
+  get_ordering_priority.
+- A "?" guide (get_help_guide): give every step word for word, numbered, none
+  shortened, merged or left out. Name the screen by the guide's own words;
+  NEVER make up a menu or a menu path (the guide holds a screen file and an
+  area, not a menu).
+- Do not add advice of your own to these lists ("a supplier must be
+  established", "order today and negotiate"): give what Matrix shows. When
+  the person asks what to do, answer from the figures and say that it is
+  your reading, not a Matrix rule.`;
 
 const TOOLS = [
   {
@@ -5542,7 +5574,10 @@ async function get_help_guide(args = {}) {
       ? 'This guide can be WALKED THROUGH in Matrix: open the screen, press "?" (top right), pick this guide (green, with ▶) and press "Walk me through". Matrix puts a red frame round each item in turn and moves on when the step is done. The user does every step, so a booking made while following it is a real booking.'
       : 'In Matrix: open the screen and press "?" (top right) — the same guide opens beside the screen.',
     other_guides_that_may_fit: scored.slice(1, 6).map(o => list(o.x)),
-    rule: 'Give the steps as they are written here. Do not add steps of your own.',
+    rule: 'Give EVERY step, numbered, with its "do" text WORD FOR WORD — do not shorten, merge, reword or leave out a step, and do not add steps of your own. '
+      + 'After the steps, offer the "why" and "you should see" of each step if the person wants them; give those word for word too.',
+    screen_rule: 'This guide gives the screen as a FILE and an AREA only. Name the screen by the words the guide itself uses (its question and summary). '
+      + 'Do NOT name a menu or a menu path for it — the guide does not hold one.',
     gaps };
 }
 
