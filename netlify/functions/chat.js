@@ -180,6 +180,12 @@
 //     supplier, having seen 15.
 //   * Build Progress reads no lead times and no suppliers: the bot may not
 //     say anything about them from that answer.
+// 30-12-2026 (c) (Gerhard's second test: the bot still wrote "No supplier is
+//   captured for any of these 35" after seeing 15, and added action points):
+//   the rule now stands IN the answer of the two ordering tools, where the
+//   bot reads it with the figures, and the real count is handed over
+//   (no_lead_time_and_no_supplier, counted over the WHOLE list). Wording
+//   only: no figure of the list and no read changed.
 // ============================================================
 
 const { createClient } = require('@supabase/supabase-js');
@@ -5164,6 +5170,9 @@ async function get_ordering_priority(args = {}) {
       warning: 'These contracts are NOT in the list below — their parts could not be read. Do not say that nothing has to be ordered for them.' } : undefined,
     summary: { parts_to_order: need.length, with_no_lead_time: need.filter(r => r.lead_days === null).length,
       past_their_order_by_date: need.filter(r => r.past).length, covered: rows.length - need.length || undefined,
+      // 30-12-2026 (c): counted over the WHOLE list, so the bot need not guess it from the rows shown
+      no_lead_time_and_no_supplier: need.filter(r => r.lead_days === null && !r.supplier).length,
+      no_lead_time_but_a_supplier_is_known: need.filter(r => r.lead_days === null && !!r.supplier).length,
       find_matches: find ? `${rows.length} of ${every.length} lines` : undefined },
     check_against_bill_of_materials: checks,
     rows_total: rows.length, rows_shown: Math.min(rows.length, cap),
@@ -5191,6 +5200,11 @@ async function get_ordering_priority(args = {}) {
   };
   capPayload(out, 'rows');
   out.rows_shown = out.rows.length;
+  // 30-12-2026 (c): said in the answer itself
+  if (out.rows.length < out.rows_total) out.list_was_cut = `Only the first ${out.rows.length} of ${out.rows_total} lines are given here, in the order of the list. `
+    + `About the other ${out.rows_total - out.rows.length} you know ONLY the counts in "summary". Do not write "all", "any", "most" or "none" of them about anything else.`;
+  out.how_to_answer = 'Give the summary counts and the lines as they are. Do NOT add action points, key actions, takeaways or advice of your own '
+    + '(no "establish suppliers", "source immediately", "order today"). If the person asks what to do, answer then, and say it is your reading, not a Matrix rule.';
   return out;
 }
 
@@ -5347,6 +5361,11 @@ async function get_order_plan(args = {}) {
   };
   capPayload(out, 'rows');
   out.rows_shown = out.rows.length;
+  // 30-12-2026 (c): said in the answer itself
+  if (out.rows.length < out.rows_total) out.list_was_cut = `Only the first ${out.rows.length} of ${out.rows_total} lines are given here, in the order of the list. `
+    + `About the other ${out.rows_total - out.rows.length} you know ONLY the counts in "summary". Do not write "all", "any", "most" or "none" of them about anything else.`;
+  out.how_to_answer = 'Give the summary counts and the lines as they are. Do NOT add action points, key actions, takeaways or advice of your own '
+    + '(no "establish suppliers", "source immediately", "order today"). If the person asks what to do, answer then, and say it is your reading, not a Matrix rule.';
   return out;
 }
 
