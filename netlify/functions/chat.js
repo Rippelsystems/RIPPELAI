@@ -142,6 +142,44 @@
 //       the logged answer; the outcome stays "answered").
 //   (g) Production Plan name "RLL37/38 - Indonesia 600" = RLL 600 2027.
 //   Nothing else changed. Read-only as before.
+// 30-12-2026 (Gerhard: "update the bot to include all new added information,
+//   as well as the Component Ordering Priority"):
+//   NEW TOOLS (each ends with "Still being verified" until it is signed off
+//   in BOT_VERIFIED_TOOLS):
+//   * get_ordering_priority — the Component Ordering Priority list: what
+//     must still be ordered for the running contracts, longest lead time
+//     first; best / average / worst lead time measured from the purchase
+//     orders (v_part_lead_times_measured), Order By date, universal parts.
+//   * get_order_plan — the Plan a Date page: by when every part must be
+//     ordered for N units wanted on a date (green / amber / red / grey).
+//   * get_castings_status — Castings Process, tabs 1 to 4: where the Housing
+//     Front Main and Rear Cross castings are, the automatic ESOs still to be
+//     confirmed, the pink slips waiting for the QC signature.
+//   * get_help_guide — "how do I ...?" from the same "?" guides Matrix shows,
+//     and whether the guide can be walked through in Matrix.
+//   BROUGHT IN LINE WITH MATRIX (figures of existing tools):
+//   * Units built: GRN sights sent to Rippel HQ (sight_transfers) count as
+//     built, as on Production Progress since 08/12/2026.
+//   * To Order / "lines needing sourcing" / "short": a part that more than
+//     one running contract needs has ONE stock, shared first to the contract
+//     that ends first (Production Progress rule of 28/12/2026). The bars,
+//     buildable now, secured and the gating line are NOT shared, as on the
+//     screen.
+//   Rules added to the prompt for these, for creating contracts in one place
+//   and for the contract end date coming from the Production Project Plan.
+//   Read-only as before. No other tool or rule changed.
+// 30-12-2026 (b) (Gerhard, after the first answers on the live bot: "yes go
+//   ahead, otherwise we might forget to fix later") — WORDING ONLY, no figure
+//   and no read changed:
+//   * A "?" guide's steps are given word for word, not shortened or merged.
+//   * A guide names its screen by file and area only: the bot may not make
+//     up a menu or a menu path for it.
+//   * When only part of a list was handed over (rows_shown below
+//     rows_total), a statement about "all" of them may come from the summary
+//     counts only — it had said that all 35 parts without a lead time have no
+//     supplier, having seen 15.
+//   * Build Progress reads no lead times and no suppliers: the bot may not
+//     say anything about them from that answer.
 // ============================================================
 
 const { createClient } = require('@supabase/supabase-js');
@@ -634,7 +672,95 @@ get_unit_component_cost again with show_all=true; for anything else use
 query_data on the underlying source with a higher limit (up to 200). Then
 list EVERY row as one compact table with no extra prose, up to 60 rows; if
 there are more than 60, show the first 60 and offer the next batch. Never
-reply that the rows exist without showing them when asked for them.`;
+reply that the rows exist without showing them when asked for them.
+
+COMPONENT ORDERING PRIORITY AND PLAN A DATE (rules of 30-12-2026 — the Matrix
+screen PRODUCTION → Component Ordering Priority):
+- "What must we order first", "ordering priority", "what still has to be
+  ordered for <contract>", "what is the lead time of <part>", "by when must
+  <part> be ordered", "which parts are past their order date" →
+  get_ordering_priority. It is the screen's own list: parts with NO lead time
+  first (their risk is unknown), then the longest AVERAGE lead time first.
+- "If we want N units by <date>, when must we order", "can we have N by
+  <date>", "what is too late for <date>" → get_order_plan. The contract, the
+  number of units and the date must come from the person: ask for what is
+  missing, never assume one. mode "more" (default) = that many more than are
+  already built; "total" = counted from the start of the contract. Give
+  assembly_days only when the person gives it — Matrix holds no build time,
+  and say so when it matters.
+- Lead times are MEASURED from the purchase orders of all contracts: days
+  from the PO order date to the FIRST delivery. Give best / average / worst;
+  the ranking and every Order By date use the AVERAGE. Say it when a figure
+  is based on 1 PO line only. A part with no lead time has none: say so and
+  NEVER estimate one. "Complete" (to the last delivery) and "Promised" are
+  information only.
+- Needs sourcing is the same figure as the To Order tab of Production
+  Progress (and "short" in get_build_progress). Never work it out yourself.
+- UNIVERSAL PARTS: a part marked (U) is used on more than one product. Its
+  stock in every store, Holding, in process and on order is counted ONCE and
+  shared between the running contracts, first to the contract that ends
+  first. When a (U) part is in the answer say so in one line; when asked why
+  a figure is what it is, give where_its_stock_is_counted as written.
+- A running contract = it has a target and is not Completed. A Completed
+  contract needs no ordering and is not on this list.
+- An Order By date that has passed: say so plainly. No end date on the
+  contract = no Order By date: say that, do not invent a date.
+- These lists are NOT orders and nothing is saved: the bot orders nothing.
+- For lead times and order dates use these two tools, not
+  get_rll_deadline_risk (that one reads only the typed-in lead times).
+  get_rll_shortfall / get_grn40_shortfall stay for "what is missing to build
+  N units from stock NOW".
+
+CONTRACTS (rules of 26 to 29-12-2026):
+- A contract is created in ONE place in Matrix: MANAGEMENT → Project Setup &
+  Costs. Tell people that when they ask where to add a contract or project.
+- Status Completed = the contract is finished (history).
+- The end date of a contract that is linked to a Production Project Plan IS
+  the plan's Planned End: it is set on the Production Project Plan and Matrix
+  keeps the contract's end date equal to it. To change a target date, change
+  the plan.
+- GRN sights sent to Rippel HQ count as built units of the GRN contract.
+
+HOW-TO QUESTIONS (30-12-2026): "how do I ...", "where do I book ...", "what
+are the steps to ...", "how does <screen> work" → get_help_guide. Give the
+steps as they are written in the guide, numbered, and do not add steps of
+your own. When the result says the guide can be walked through, tell the
+person: open the screen, press "?", pick the green guide and press "Walk me
+through" — Matrix then puts a red frame round each item. When found is
+false, say there is no guide for it yet; never make one up.
+
+CASTINGS — HOUSING FRONT MAIN AND REAR CROSS (30-12-2026): "where are the
+castings", "what is at Gammex", "which ESOs must be confirmed", "which pink
+slips wait for QC" → get_castings_status.
+- The ESO to Gammex is raised AND dispatched automatically when Stores send
+  the castings on the Castings Process screen (tab 2). NEVER tell anyone to
+  raise that ESO on the ESO screen. A person confirms it afterwards on tab 3
+  (Confirm ESO), after checking it against the delivery note.
+- After an X-ray result is booked, the Gammex pink slip waits for the QC
+  signature until QC open and sign it.
+- An X-ray fail is rejected against Vestcast, not Gammex.
+- For the other castings and for castings that went the old way, say that
+  the Castings Process screen (Overview and tab 3) shows them.
+
+SAY ONLY WHAT THE ANSWER HOLDS (30-12-2026 b):
+- A list that was cut: when rows_shown is less than rows_total you were given
+  only the first rows. Say something about ALL of them only from the summary
+  counts (parts_to_order, with_no_lead_time, past_their_order_by_date, the
+  colour counts). Never say that "all" or "most" of them have no supplier,
+  no order, no date or anything else you only saw on the rows shown — say it
+  of the rows shown, or ask for the rest first.
+- get_build_progress reads NO lead times and NO suppliers. Say nothing about
+  lead times or suppliers from that answer, and do not carry them over from
+  an earlier answer as if this one reported them. For lead times use
+  get_ordering_priority.
+- A "?" guide (get_help_guide): give every step word for word, numbered, none
+  shortened, merged or left out. Name the screen by the guide's own words;
+  NEVER make up a menu or a menu path (the guide holds a screen file and an
+  area, not a menu).
+- Do not add advice of your own to these lists ("a supplier must be
+  established", "order today and negotiate"): give what Matrix shows. When
+  the person asks what to do, answer from the figures and say that it is
+  your reading, not a Matrix rule.`;
 
 const TOOLS = [
   {
@@ -1054,6 +1180,64 @@ const TOOLS = [
       income_late_for: { type: 'string', description: 'What-if: only the income of this contract is late — text in the contract income line name (e.g. Indo, Colombia). Use with income_late_months.' },
       show_all:   { type: 'boolean', description: 'All months / up to 200 lines instead of the default window.' }
     }}
+  },
+  {
+    name: 'get_ordering_priority',
+    description: 'Component Ordering Priority (Matrix PRODUCTION → Component Ordering Priority), all products: every part a RUNNING contract '
+      + 'still has to ORDER, longest lead time first (parts with no lead time first). Per part: needs sourcing (the To Order figure of '
+      + 'Production Progress), supplier, lead time BEST / AVERAGE / WORST in days measured from the purchase orders (PO order date to '
+      + 'first delivery), complete and promised days, how many PO lines it is based on, the Order By date (contract end date less '
+      + 'average lead time) and whether that date has passed. Universal parts (U) are shared between the running contracts. '
+      + 'Use for "what must we order first", "ordering priority", "what still has to be ordered for <contract>", "lead time of <part>", '
+      + '"by when must <part> be ordered", "which parts are past their order date", "which parts have no lead time".',
+    input_schema: { type: 'object', properties: {
+      product:  { type: 'string', description: 'RLL, XRGL40 or GRN40. Leave out for all products.' },
+      project:  { type: 'string', description: 'A running contract (name or part of it). Leave out for all running contracts.' },
+      part:     { type: 'string', description: 'Find: words from the part name, part number, supplier or contract. "(U)" lists the universal parts.' },
+      include_covered: { type: 'boolean', description: 'Also list the parts that need NO ordering (covered by stock and open orders).' },
+      show_all: { type: 'boolean', description: 'List up to 60 parts instead of 15.' }
+    }}
+  },
+  {
+    name: 'get_order_plan',
+    description: 'Plan a Date (the second page of Matrix Component Ordering Priority): for ONE running contract, a number of units and '
+      + 'the date the first units are wanted, by when every part must be ORDERED — Order By = Needed By less the average lead time — '
+      + 'with green (in time), amber (order soon), red (too late) or grey (cannot be judged), and the parts already on order judged on '
+      + 'the supplier\'s promised date. Use for "if we want N units by <date>, when must we order", "can we have N by <date>", '
+      + '"what is too late for <date>". The contract, the units and the date must come from the person — ask for what is missing.',
+    input_schema: { type: 'object', properties: {
+      project:       { type: 'string', description: 'The running contract (name or part of it).' },
+      units:         { type: 'integer', description: 'How many units.' },
+      wanted_date:   { type: 'string', description: 'The date the first units are wanted: DD/MM/YYYY or YYYY-MM-DD.' },
+      mode:          { type: 'string', description: 'more (default) = that many MORE than are already built; total = that many counted from the start of the contract.' },
+      assembly_days: { type: 'integer', description: 'Days needed to assemble, 0 to 999. Only when the person gives it — Matrix holds no build time.' },
+      amber_days:    { type: 'integer', description: 'How many days before the Order By date a part turns amber (default 14).' },
+      part:          { type: 'string', description: 'Find: words from the part name, part number or supplier (optional).' },
+      show_all:      { type: 'boolean', description: 'List up to 60 lines instead of 15.' }
+    }, required: ['project', 'units', 'wanted_date'] }
+  },
+  {
+    name: 'get_castings_status',
+    description: 'Castings Process (Matrix RECEIVE/DISPATCH → Castings Process) for the two X-rayed castings, HOUSING FRONT MAIN and REAR '
+      + 'CROSS, on the route Vestcast → Rippel → Gammex X-ray → Rippel: how many wait for visual QC, are in Holding to send, are at '
+      + 'Gammex, are back waiting for the X-ray result; every open Vestcast delivery and where it is; the automatic Gammex ESOs that '
+      + 'still have to be CONFIRMED; the pink slips that wait for the QC signature; X-ray passed / failed. Use for "where are the '
+      + 'castings", "what is at Gammex", "which ESOs must be confirmed", "which pink slips wait for QC".',
+    input_schema: { type: 'object', properties: {
+      casting:  { type: 'string', description: 'Housing Front Main, Rear Cross or a part number (optional).' },
+      show_all: { type: 'boolean', description: 'List up to 100 open deliveries instead of 20.' }
+    }}
+  },
+  {
+    name: 'get_help_guide',
+    description: 'How-to guides of Matrix — the SAME guides the "?" button shows on every screen (what to do, why, what you should '
+      + 'see), and whether the guide can be WALKED THROUGH in Matrix (red frame round each item). Use for every "how do I ...", '
+      + '"where do I book ...", "what are the steps to ...", "how does the <screen> screen work". Without a question it lists the '
+      + 'guides (optionally of one screen).',
+    input_schema: { type: 'object', properties: {
+      question: { type: 'string', description: 'What the person wants to do, in a few words, e.g. "book an ESO return", "send castings to Gammex", "plan a date".' },
+      screen:   { type: 'string', description: 'A screen file or area to limit to, e.g. frm_receive.py, castings, ordering (optional).' }
+    }}
   }
 ];
 
@@ -1245,6 +1429,18 @@ async function deliveredQty(projectName) {
     mod: q => q.eq('project_name', projectName).eq('status', 'Dispatched') });
   if (res.error) return { qty: 0, error: res.error };
   return { qty: Math.max(res.data.reduce((t, r) => t + num(r.qty), 0), 0), capped: res.capped || undefined };
+}
+
+// 30-12-2026 — _sent_to_hq_qty of 08/12/2026: finished GRN sights sent to
+// Rippel HQ on this contract (sight_transfers: In transit, Received, Received
+// short — not cancelled). Built by GRN, so they keep counting as built.
+// 0 when there are none or the table is not on this database.
+async function sentToHqQty(projectName) {
+  if (!projectName) return { qty: 0 };
+  const res = await fetchAll('sight_transfers', 'qty, status', { order: 'id',
+    mod: q => q.eq('project_name', projectName).in('status', ['In transit', 'Received', 'Received short']) });
+  if (res.error) return { qty: 0, error: res.error, missing: /does not exist|could not find|42p01|pgrst205/i.test(String(res.error)) };
+  return { qty: Math.max(res.data.reduce((t, r) => t + num(r.qty), 0), 0) };
 }
 
 // db_manager.WO_OPEN_STATUSES (09/10/2026)
@@ -2401,6 +2597,7 @@ async function loadProgressModelUncached(c) {
   if (deps.error) gaps.push(`Build Sequence rules (build_dependencies) could not be read (${deps.error}) — "holds up" names and feeder lists are missing.`);
   const X = await loadLadderExtras(c.row.product, c.name, rows, gaps, started);
   const L = buildLadder(rows, X.top, X.woMap, X.parentNames, depRows, target);
+  await shareLadder(c.row, L, gaps);                     // 30-12-2026: universal parts (28/12/2026)
   const capacity = L.capacity;
   const isAssembly = L.isAssembly;
   const hasChildren = r => !!(r.component_id && (children[r.component_id] || []).length);
@@ -2520,7 +2717,9 @@ function blockersFor(m, rec) {
     else if (!eta) st = 'ON ORDER - NO DATE';
     else if (m.deadline && eta > m.deadline) st = 'ON ORDER - ETA AFTER DEADLINE';   // 24-12-2026 (b): no end date in Matrix = no deadline judgement
     else st = 'ON ORDER';
-    blockers.push({ ...base, kind: 'part', needs_sourcing: needsSourcing || undefined, state: st });
+    blockers.push({ ...base, kind: 'part', needs_sourcing: needsSourcing || undefined, state: st,
+      // 30-12-2026: needs_sourcing of a part other running contracts also need is THIS contract's share of the one stock
+      shared_between_contracts: lo && lo.sh ? lo.sh._share_note : undefined });
   }
   return { blockers, processes };
 }
@@ -4393,7 +4592,7 @@ function buildLadder(rows, top, woMap, parentNames, depRows, target) {
   });
   const toSource = orderRows.filter(x => x.src > 0).sort((a, b) => b.src - a.src);
   const asm = rows.filter(isAssembly);
-  const asmPct = asm.length && target > 0 ? Math.round(asm.reduce((s, r) => s + Math.min(builtOf(r), target), 0) / (asm.length * target) * 100) : null;
+  const asmPct = asm.length && target > 0 ? pyRound(asm.reduce((s, r) => s + Math.min(builtOf(r), target), 0) / (asm.length * target) * 100) : null;   // 30-12-2026: f"{pct:.0f}" of the screen
   const real = rows.filter(r => r.build_status !== 'CONTAINER');
   let gating = null, gatingRow = null;
   if (real.length) {
@@ -4434,9 +4633,10 @@ function startLadderExtras(product, projectName) {
     rootP: product ? dbRead('build_roots', () => supabase.from('build_roots').select('root_component_id').eq('product', product).eq('active', true).limit(1))
                    : Promise.resolve({ data: [] }),
     delP: deliveredQty(projectName),
+    hqP: sentToHqQty(projectName),
     woP: woOutMap(product)
   }));
-  for (const p of [st.rootP, st.delP, st.woP]) Promise.resolve(p).catch(() => {});   // a caller that returns early leaves no unhandled failure
+  for (const p of [st.rootP, st.delP, st.hqP, st.woP]) Promise.resolve(p).catch(() => {});   // a caller that returns early leaves no unhandled failure
   return { ...st, notes };
 }
 async function loadLadderExtras(product, projectName, rows, gaps, started) {
@@ -4454,8 +4654,9 @@ async function loadLadderExtras(product, projectName, rows, gaps, started) {
   const siP = lookCodes.length ? dbRead('stock_items', () => supabase.from('stock_items')
       .select('component_id, item_name, stock_code, stock_qty, qty_quarantine').in('component_id', lookCodes)) : null;
   if (siP) Promise.resolve(siP).catch(() => {});
-  const [del, wo] = await Promise.all([st.delP, st.woP]);
+  const [del, wo, hq] = await Promise.all([st.delP, st.woP, st.hqP || Promise.resolve({ qty: 0 })]);
   for (const n of st.notes) noteRead(n);
+  if (hq.error && !hq.missing) gaps.push(`GRN sights sent to Rippel HQ (sight_transfers) could not be read (${hq.error}) — they are not counted as built.`);
   // the screen counts as before when one of these reads fails; so does the
   // bot, and it says so.
   if (del.error) gaps.push(`Units delivered to the customer (final_dispatches) could not be read (${del.error}) — units assembled is counted from store stock only, as before.`);
@@ -4473,10 +4674,11 @@ async function loadLadderExtras(product, projectName, rows, gaps, started) {
         // quarantine) PLUS the units dispatched to the customer on this contract
         const in_store = Math.max(num(s.stock_qty) - num(s.qty_quarantine), 0);
         const delivered = del.qty;
-        const avail = in_store + delivered;
+        const to_hq = num(hq.qty);                       // 30-12-2026 (08/12/2026: GRN sights to HQ)
+        const avail = in_store + delivered + to_hq;
         top = { component_id: rootCode, dependant_code: null, item_name: s.item_name || rootCode, stock_code: s.stock_code || '',
                 available_qty: avail, raw_store_qty: avail, holding_qty: 0, in_process_qty: 0, on_order_qty: 0, _top: true,
-                _in_store: in_store, _delivered: delivered };
+                _in_store: in_store, _delivered: delivered, _to_hq: to_hq };
       }
     }
   }
@@ -4515,6 +4717,7 @@ async function get_build_progress(projectArg, showAll) {
   const X = await loadLadderExtras(proj.product, name, rows, gaps, started);
   const top = X.top;
   const L = buildLadder(rows, top, X.woMap, X.parentNames, depRows, target);
+  await shareLadder(proj, L, gaps);                      // 30-12-2026: universal parts (28/12/2026)
   const { built, buildable, secured, toSource, asm, asmPct, gating, bands, lineName, heldUpBy } = L;
   const n0 = (v, d = 0) => (v === null || v === undefined || isNaN(Number(v))) ? d : Number(v);
   const assemblies = asm.filter(r => r.build_status !== 'CONTAINER').map(r => ({ assembly: lineName(r), ...bands(r),
@@ -4523,6 +4726,7 @@ async function get_build_progress(projectArg, showAll) {
   const cap = showAll ? 200 : 15;
   // 24-12-2026 (a): how many of the assembled units are already delivered
   const deliv = Math.floor(n0((top || {})._delivered));
+  const toHq = Math.floor(n0((top || {})._to_hq));       // 30-12-2026
   const out = {
     project: name, product: proj.product || null, target: target,
     // 26-12-2026: how the contract was chosen when the name fitted several
@@ -4533,8 +4737,9 @@ async function get_build_progress(projectArg, showAll) {
     history_note: isCompletedStatus(proj.status) ? 'This contract is marked Completed in Matrix — these figures are HISTORY for a finished contract, not work in progress.' : undefined,
     project_dates: { start: proj.start_date || null, end: proj.end_date || null },
     cards: { units_assembled: `${Math.floor(built)} / ${target}`,
-      units_assembled_label: deliv <= 0 ? 'Units assembled' : `Units assembled — ${deliv} delivered to customer`,
-      delivered_to_customer: deliv, assembly_completion_pct: asmPct,
+      units_assembled_label: (deliv <= 0 ? 'Units assembled' : `Units assembled — ${deliv} delivered to customer`)
+        + (toHq > 0 ? `  —  ${toHq} sent to Rippel HQ` : ''),
+      delivered_to_customer: deliv, sent_to_rippel_hq: toHq > 0 ? toHq : undefined, assembly_completion_pct: asmPct,
       // 26-12-2026: its own card on the screen — never written next to the unit count
       assembly_completion_label: 'Assembly completion (sub-assemblies built against target — a SEPARATE card, NOT the share of units assembled)',
       buildable_now: `${Math.floor(buildable)} / ${target}`, secured_incl_wip_and_on_order: `${Math.floor(secured)} / ${target}`,
@@ -4542,16 +4747,838 @@ async function get_build_progress(projectArg, showAll) {
     gating_line: gating,
     assemblies_total: assemblies.length, assemblies_shown: Math.min(assemblies.length, cap), assemblies: assemblies.slice(0, cap),
     to_source_total: toSource.length,
-    to_source: toSource.slice(0, cap).map(x => ({ line: lineName(x.r), code: x.r.stock_code || '', need: Math.floor(x.eff),
-      in_store: Math.floor(n0(x.r.available_qty)), holding_and_in_process: Math.floor(n0(x.r.holding_qty) + n0(x.r.in_process_qty)),
-      on_order: Math.floor(n0(x.r.on_order_qty)), short: Math.floor(x.src),
-      eta: x.r.supplier_latest_eta ? String(x.r.supplier_latest_eta).slice(0, 10) : null, eta_passed: !!x.r.eta_overdue })),
+    // 30-12-2026: a part other running contracts also need shows ITS SHARE of the one stock (x.sh), as the To Order tab does
+    to_source: toSource.slice(0, cap).map(x => { const s = x.sh || x.r; return { line: lineName(x.r) + (x.sh && x.sh._universal ? '  (U)' : ''),
+      code: x.r.stock_code || '', need: Math.floor(x.eff),
+      in_store: Math.floor(n0(s.available_qty)), holding_and_in_process: Math.floor(n0(s.holding_qty) + n0(s.in_process_qty)),
+      on_order: Math.floor(n0(s.on_order_qty)), short: Math.floor(x.src),
+      eta: x.r.supplier_latest_eta ? String(x.r.supplier_latest_eta).slice(0, 10) : null, eta_passed: !!x.r.eta_overdue,
+      shared_between_contracts: x.sh ? x.sh._share_note : undefined }; }),
+    to_source_note: toSource.some(x => x.sh) ? 'A line with shared_between_contracts is a part that more than one running contract needs: its stock is counted once and '
+      + 'shared first to the contract that ends first, so its in store / on order here is THIS contract\'s share. (U) = used on more than one product. '
+      + 'The assemblies, buildable now, secured and the gating line show this contract\'s own physical position (not shared).' : undefined,
     basis: 'Same method and view as the Matrix Production Progress screen (v_build_progress): complete SETS counted from the top '
       + 'assembly down, built = in store + already built into the assembly above + still out on an open Work Order. '
       + 'Units dispatched to the customer on this contract count as assembled. Material position only — not build time.',
     gaps
   };
   return capPayload(out, 'assemblies');
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 30-12-2026: COMPONENT ORDERING PRIORITY and PLAN A DATE
+// (Matrix PRODUCTION → Component Ordering Priority, frm_ordering_priority.py)
+//
+// The same rules as that screen, so both give the same figures:
+//   Needs Sourcing  the To Order lines of Production Progress (the ONE build
+//                   ladder above, buildLadder().orderRows) for every running
+//                   contract — a contract with a target that is not Completed.
+//   Universal parts a part on the bill of materials of more than one running
+//                   contract has ONE stock, shared first to the contract that
+//                   ends first (shareBetweenContracts = share_between_
+//                   contracts of frm_production_progress.py, 28/12/2026).
+//   Lead time       the view v_part_lead_times_measured (days from the PO
+//                   order date to the FIRST delivery: best / average / worst;
+//                   a typed-in figure comes first). Without the view: the
+//                   typed-in figures of part_lead_times only, and it says so.
+//   Order By        the contract's end date less the lead time (average).
+//   Plan a Date     the same To Order rule run for another number of units;
+//                   Needed By = wanted date less assembly days; Order By =
+//                   Needed By less the lead time; green / amber / red / grey.
+// Read-only. Dates are South African dates (the screen runs on SA laptops).
+// ══════════════════════════════════════════════════════════════════════════
+const OP_SETUP_SQL = 'ordering_priority_setup_27Dec.sql';
+const opN = (v, d = 0) => (v === null || v === undefined || v === '' || isNaN(Number(v))) ? d : Number(v);
+const opCmp = (a, b) => (a > b) - (a < b);
+// the key a part is matched on: the part number before the first '_'
+// (process suffix), capitals, no spaces — part_key() of the screen and the view
+const opPartKey = code => String(code ? code : '').split('_')[0].replace(/\s+/g, '').toUpperCase();
+// a lead time as whole days, or null (_days)
+const opDays = v => { if (v === null || v === undefined || v === '') return null; const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : null; };
+// dates as whole day numbers; null when the text is not a real date (parse_date)
+const opDay = v => {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(v === null || v === undefined ? '' : v).slice(0, 10));
+  if (!m) return null;
+  const y = +m[1], mo = +m[2], d = +m[3];
+  const t = Date.UTC(y, mo - 1, d), back = new Date(t);
+  if (y < 1 || back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null;
+  return Math.round(t / 86400000);
+};
+const opDateOk = n => n !== null && n !== undefined && Number.isFinite(n) && n >= -719162 && n <= 2932896;   // 01/01/0001 to 31/12/9999
+const opIso = n => opDateOk(n) ? new Date(n * 86400000).toISOString().slice(0, 10) : null;
+const opDmy = n => { const s = opIso(n); return s ? `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}` : null; };
+const saToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Africa/Johannesburg', year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date());
+
+// is_running_contract: a target, and not Completed
+const isRunningContract = p => opN((p || {}).target_qty) > 0
+  && !['COMPLETED', 'COMPLETE'].includes(String((p || {}).status || '').trim().toUpperCase());
+
+// share_between_contracts (frm_production_progress.py, 28/12/2026).
+// contracts = [[project, To Order lines]]. The lines are CHANGED IN PLACE for
+// every part that is on the bill of materials of more than one of these
+// contracts; all other lines are left exactly as they are.
+const OP_SUPPLY = ['available_qty', 'holding_qty', 'in_process_qty', 'on_order_qty'];
+function shareBetweenContracts(contracts) {
+  const endKey = p => [String((p || {}).end_date || '9999-12-31').slice(0, 10), String((p || {}).project_name || '')];
+  const order = (contracts || []).map((c, i) => ({ c, i, k: endKey(c[0]) }))
+    .sort((a, b) => opCmp(a.k[0], b.k[0]) || opCmp(a.k[1], b.k[1]) || (a.i - b.i)).map(x => x.c);
+  const byPart = new Map();
+  for (const [project, lines] of order) for (const ln of lines || []) {
+    const key = opPartKey(ln.stock_code);
+    if (!key) continue;
+    if (!byPart.has(key)) byPart.set(key, []);
+    byPart.get(key).push([project, ln]);
+  }
+  const info = new Map();
+  for (const [key, pairs] of byPart) {
+    const names = [];
+    for (const [project] of pairs) { const n = String(project.project_name || ''); if (!names.includes(n)) names.push(n); }
+    if (names.length < 2) continue;
+    // what each contract's lines say today, added up per contract
+    const tot = new Map();
+    for (const [project, ln] of pairs) {
+      const n = String(project.project_name || '');
+      if (!tot.has(n)) tot.set(n, { product: String(project.product || ''), cots: false, store: '',
+        available_qty: 0, holding_qty: 0, in_process_qty: 0, on_order_qty: 0 });
+      const t = tot.get(n);
+      for (const col of OP_SUPPLY) t[col] += Math.max(opN(ln[col]), 0);
+      const store = String(ln.storeroom || '').trim();
+      if (store.toUpperCase() === 'COTS STORE') t.cots = true;
+      t.store = t.store || store;
+    }
+    // per product (two contracts of one product read the same rows)
+    const prod = new Map();
+    for (const t of tot.values()) {
+      if (!prod.has(t.product)) prod.set(t.product, { cots: false, store: '', available_qty: 0, in_process_qty: 0 });
+      const q = prod.get(t.product);
+      q.available_qty = Math.max(q.available_qty, t.available_qty);
+      q.in_process_qty = Math.max(q.in_process_qty, t.in_process_qty);
+      q.cots = q.cots || t.cots;
+      q.store = q.store || t.store;
+    }
+    const places = [];
+    for (const [name, q] of prod) if (!q.cots) places.push([q.store || `${name} store`, q.available_qty]);
+    const cots = [...prod.values()].filter(q => q.cots).map(q => q.available_qty);
+    if (cots.length) places.push(['COTS Store', Math.max(...cots)]);
+    const tots = [...tot.values()];
+    const pool = { available_qty: places.reduce((s, p) => s + p[1], 0),
+      holding_qty: Math.max(...tots.map(t => t.holding_qty)),
+      in_process_qty: [...prod.values()].reduce((s, q) => s + q.in_process_qty, 0),
+      on_order_qty: Math.max(...tots.map(t => t.on_order_qty)) };
+    const left = { ...pool };
+    const got = new Map(names.map(n => [n, { need: 0, gets: 0, to_order: 0 }]));
+    for (const [project, ln] of pairs) {                     // ends-first order
+      const g = got.get(String(project.project_name || ''));
+      let rest = Math.max(opN(ln._effective_need), 0);
+      g.need += rest;
+      for (const col of OP_SUPPLY) {
+        const take = Math.min(rest, left[col]);
+        ln[col] = take; left[col] -= take; rest -= take; g.gets += take;
+      }
+      ln._needs_sourcing = rest;
+      g.to_order += rest;
+    }
+    const universal = prod.size > 1;
+    const where = places.map(([place, qty]) => `${place} ${Math.trunc(qty)}`).join(' + ');
+    const total = OP_SUPPLY.reduce((s, c) => s + pool[c], 0);
+    const note = (universal ? `Universal part (U): used on ${[...prod.keys()].sort(opCmp).join(' and ')}. ` : 'Needed by more than one contract. ')
+      + `All stock: ${where || 'in store 0'} + Holding Store ${Math.trunc(pool.holding_qty)} + in process ${Math.trunc(pool.in_process_qty)}`
+      + ` + on order ${Math.trunc(pool.on_order_qty)} = ${Math.trunc(total)}. Shared first to the contract that ends first: `
+      + names.map(n => `${n} needs ${Math.trunc(got.get(n).need)}, gets ${Math.trunc(got.get(n).gets)}, to order ${Math.trunc(got.get(n).to_order)}`).join('; ') + '.';
+    for (const [, ln] of pairs) { ln._shared = true; ln._universal = universal; ln._share_note = note; }
+    info.set(key, { universal, note, contracts: got });
+  }
+  return info;
+}
+
+// The To Order lines of one contract from its reads (calc_order_rows /
+// order_lines_from): the ladder works on COPIES, so the reads can be kept and
+// used again (another number of units, another tool in the same round).
+function opLinesFrom(rows, top, woMap) {
+  const copy = (rows || []).map(r => ({ ...r }));
+  const L = buildLadder(copy, top ? { ...top } : null, woMap || new Map(), new Map(), [], 0);
+  return L.orderRows.map(x => ({ ...x.r, _effective_need: x.eff, _needs_sourcing: x.src }));
+}
+// Python round(x, 6): rounded from the number's exact value; an exact half goes
+// to the even 6th decimal (toFixed alone would take an exact half upwards)
+function pyRound6(x) {
+  if (!Number.isFinite(x)) return x;
+  const a = Math.abs(x);
+  if (a >= 1e15) return x;
+  const s = a.toFixed(90), dot = s.indexOf('.');           // toFixed gives the exact decimal value of the number
+  let r;
+  if (/^50*$/.test(s.slice(dot + 7))) {
+    const base = Number(s.slice(0, dot + 7));
+    r = (+s[dot + 6]) % 2 === 0 ? base : Number((base + 1e-6).toFixed(6));
+  } else r = Number(a.toFixed(6));
+  return x < 0 ? -r : r;
+}
+// scale_lines: the contract's build lines with the need worked out for another
+// number of units (need per unit x units); stock and orders stay as they are
+function opScaleLines(prog, contractTarget, target) {
+  const base = opN(contractTarget);
+  return (prog || []).map(r => {
+    const line = { ...r };
+    if (base > 0) line.need_total = pyRound6(opN(r.need_total) / base * opN(target));
+    return line;
+  });
+}
+
+// Every running contract with its three reads (build lines, top assembly,
+// units out on work orders) and its own To Order lines — NOT yet shared.
+// Kept 45 s, like the open-WO map, so the priority list, the plan and Build
+// Progress asked in one conversation read the database once.
+async function opRunning() {
+  const v = await cached('op_running', 45000, opRunningUncached);
+  // a load in which a contract could not be read is NOT kept: the next question reads again
+  if (v && v.failed && v.failed.length) _cache.delete('op_running');
+  return v;
+}
+async function opRunningUncached() {
+  const pr = await fetchAll('projects', 'project_name, product, status, target_qty, start_date, end_date', { order: 'id' });
+  if (pr.error) return { error: `Could not read projects: ${pr.error}` };
+  const projects = (pr.data || []).filter(isRunningContract)
+    .map((p, i) => ({ p, i })).sort((a, b) => opCmp(String(a.p.project_name || ''), String(b.p.project_name || '')) || (a.i - b.i)).map(x => x.p);
+  const raw = [], failed = [], gaps = [];
+  const loads = projects.map(async p => {
+    const name = p.project_name;
+    const started = startLadderExtras(p.product, name);
+    const prog = await fetchAll('v_build_progress', '*', { mod: q => PROGRESS_ORDER(q.eq('project_name', name)), maxRows: 5000 });
+    if (prog.error) return { p, error: prog.error };
+    const g = [];
+    const X = await loadLadderExtras(p.product, name, prog.data || [], g, started);
+    return { p, prog: prog.data || [], top: X.top, woMap: X.woMap, gaps: g.map(t => `${name}: ${t}`) };
+  });
+  for (const r of await Promise.all(loads.map(x => x.catch(e => ({ error: e.message }))))) {
+    if (!r.p) { failed.push(`a contract: ${r.error}`); continue; }
+    if (r.error) { failed.push(`${r.p.project_name}: ${r.error}`); continue; }
+    r.lines = opLinesFrom(r.prog, r.top, r.woMap);
+    raw.push(r);
+    gaps.push(...r.gaps);
+  }
+  return { projects, raw, failed, gaps };
+}
+
+// The lead times: ({part key: view row}, view error) + the typed-in figures.
+// view error: '' = read; 'missing' = the view is not on this database;
+// otherwise the reason it could not be read.
+function opLeads() { return cached('op_leads', 45000, opLeadsUncached); }
+async function opLeadsUncached() {
+  const leads = new Map(), typed = new Map();
+  let viewError = '';
+  const v = await fetchAll('v_part_lead_times_measured', '*', { order: 'part_key', maxRows: 200000 });
+  if (v.error) {
+    const low = String(v.error).toLowerCase();
+    viewError = (low.includes('does not exist') || low.includes('42p01') || low.includes('pgrst205') || low.includes('could not find')) ? 'missing' : String(v.error);
+  } else for (const r of v.data || []) { const k = String(r.part_key || ''); if (k) leads.set(k, r); }
+  // db_manager.get_all_part_lead_times: longest first; the last row of a part number is the one kept
+  const t = await fetchAll('part_lead_times', '*', { mod: q => q.order('lead_days', { ascending: false }).order('id', { ascending: true }) });
+  let typedError = '';
+  if (t.error) typedError = String(t.error);
+  else for (const r of t.data || []) { const k = opPartKey(r.stock_code); if (k) typed.set(k, r); }
+  // never kept when a read failed: the next question tries again
+  // never kept when a read failed for another reason than "not on this database": the next question reads again
+  return { leads, typed, viewError, typedError, error: ((viewError && viewError !== 'missing') || typedError) ? 'a lead-time read failed' : undefined };
+}
+
+// lead_for: the lead-time facts of one part
+function opLeadFor(code, leads, typed, viewOk) {
+  const key = opPartKey(code);
+  const t = typed.get(key) || {};
+  if (viewOk) {
+    const v = leads.get(key) || {};
+    const days = opDays(v.lead_days), measured = opDays(v.measured_days), typedDays = opDays(v.typed_days);
+    const source = days === null ? 'No history'
+      : (typedDays !== null && measured !== null) ? `Typed in (measured ${measured})`
+      : typedDays !== null ? 'Typed in' : 'Measured';
+    return { lead_days: days, source, supplier: String(v.supplier || t.supplier || ''),
+      complete: v.complete_days === undefined ? null : v.complete_days, best: v.best_days === undefined ? null : v.best_days,
+      worst: v.worst_days === undefined ? null : v.worst_days, longest: v.longest_days === undefined ? null : v.longest_days,
+      promised: v.promised_days === undefined ? null : v.promised_days,
+      based_on: Math.trunc(opN(v.based_on)), steps: String(v.steps || '') };
+  }
+  const days = opDays(t.lead_days);
+  return { lead_days: days, source: days !== null ? 'Typed in' : 'No history', supplier: String(t.supplier || ''),
+    complete: null, best: null, worst: null, longest: null, promised: null, based_on: 0, steps: '' };
+}
+
+// combine_lines: one row per part of a contract (whole units per line, so
+// the total is the total of the To Order tab)
+function opCombine(lines) {
+  const out = [], index = new Map();
+  for (const r of lines || []) {
+    const key = `${opPartKey(r.stock_code)}\u0001${String(r.item_name || '').trim().toUpperCase()}`;
+    let row = index.get(key);
+    if (!row) {
+      row = { item_name: String(r.item_name || '').trim(), stock_code: String(r.stock_code || '').trim(),
+        needs: 0, effective_need: 0, lines: 0, universal: false, share_note: '' };
+      index.set(key, row); out.push(row);
+    }
+    row.universal = row.universal || !!r._universal;
+    row.share_note = row.share_note || String(r._share_note || '');
+    row.needs += Math.trunc(Math.max(opN(r._needs_sourcing), 0));
+    row.effective_need += Math.trunc(Math.max(opN(r._effective_need), 0));
+    row.lines += 1;
+  }
+  return out;
+}
+
+// combine_plan_lines: one row per part for the plan. pooled = the plan is for
+// another number of units than the contract's own target: the part is then
+// worked out as a whole (its lines' need added up, less its supply added up).
+function opCombinePlan(lines, pooled) {
+  const out = [], index = new Map();
+  for (const r of lines || []) {
+    const key = `${opPartKey(r.stock_code)}\u0001${String(r.item_name || '').trim().toUpperCase()}`;
+    let row = index.get(key);
+    if (!row) {
+      row = { item_name: String(r.item_name || '').trim(), stock_code: String(r.stock_code || '').trim(),
+        needs: 0, effective_need: 0, on_order: 0, eta: null, lines: 0, _eff: 0, _supply: 0, universal: false, share_note: '' };
+      index.set(key, row); out.push(row);
+    }
+    row.universal = row.universal || !!r._universal;
+    row.share_note = row.share_note || String(r._share_note || '');
+    row.needs += Math.trunc(Math.max(opN(r._needs_sourcing), 0));
+    row._eff += Math.max(opN(r._effective_need), 0);
+    row._supply += Math.max(opN(r.available_qty), 0) + Math.max(opN(r.holding_qty), 0)
+      + Math.max(opN(r.in_process_qty), 0) + Math.max(opN(r.on_order_qty), 0);
+    row.on_order += Math.trunc(Math.max(opN(r.on_order_qty), 0));
+    const eta = opDay(r.supplier_latest_eta);
+    if (eta !== null && (row.eta === null || eta > row.eta)) row.eta = eta;
+    row.lines += 1;
+  }
+  for (const row of out) {
+    row.effective_need = Math.trunc(row._eff);
+    if (pooled) row.needs = Math.trunc(Math.max(row._eff - row._supply, 0));
+  }
+  return out;
+}
+
+// build_rows: the rows of the priority list, sorted — no lead time first
+// (unknown risk), then the longest lead time first; covered parts last
+function opBuildRows(contracts, leads, typed, viewOk, showCovered, today) {
+  const rows = [];
+  for (const [project, parts] of contracts) for (const p of parts) {
+    const needs = Math.trunc(opN(p.needs));
+    if (needs <= 0 && !showCovered) continue;
+    const lt = opLeadFor(p.stock_code, leads, typed, viewOk);
+    const end = opDay(project.end_date);
+    let due = (end === null || lt.lead_days === null) ? null : end - lt.lead_days;
+    if (!opDateOk(due)) due = null;
+    rows.push({ item_name: p.item_name || '', stock_code: p.stock_code || '', product: String(project.product || ''),
+      contract: String(project.project_name || ''), end_date: project.end_date || null, needs,
+      universal: !!p.universal, share_note: p.share_note || '', covered: needs <= 0, order_by: due,
+      past: due !== null && due < today && needs > 0, ...lt });
+  }
+  return rows.map((r, i) => ({ r, i })).sort((a, b) =>
+    ((a.r.covered ? 1 : 0) - (b.r.covered ? 1 : 0))
+    || ((a.r.lead_days === null ? 0 : 1) - (b.r.lead_days === null ? 0 : 1))
+    || ((b.r.lead_days || 0) - (a.r.lead_days || 0))
+    || (b.r.needs - a.r.needs)
+    || opCmp(a.r.item_name, b.r.item_name) || opCmp(a.r.contract, b.r.contract) || (a.i - b.i)).map(x => x.r);
+}
+// matches: the Find box — every word typed is somewhere in the part's name,
+// part number, supplier, contract, product or kind; (U) lists the universal parts
+function opMatches(row, text) {
+  const words = String(text || '').toUpperCase().split(/\s+/).filter(Boolean);
+  if (!words.length) return true;
+  let hay = ['item_name', 'stock_code', 'supplier', 'contract', 'product', 'kind'].map(k => String(row[k] || '')).join(' ').toUpperCase();
+  if (row.universal) hay += ' (U) UNIVERSAL';
+  return words.every(w => hay.includes(w));
+}
+const opBand = r => r.covered ? 'covered' : r.lead_days === null ? 'no lead time' : r.lead_days > 90 ? 'over 90 days'
+  : r.lead_days >= 30 ? '30 to 90 days' : 'under 30 days';
+const opViewNote = e => e === 'missing'
+  ? `The measured lead times are not on this database (${OP_SETUP_SQL} not run) — typed-in lead times only.`
+  : e ? `The measured lead times could not be read (${String(e).slice(0, 120)}) — typed-in lead times only for this answer.` : null;
+const OP_SHARE_HINT = '(U) = universal part: used on more than one product. Its stock in every store is counted once and '
+  + 'shared between the running contracts, first to the contract that ends first.';
+
+// which running contracts an answer is for: product and / or contract name
+function opWanted(projects, productArg, projectArg) {
+  let out = projects.slice(), note;
+  const pq = String(productArg || '').trim().toUpperCase();
+  if (pq && !/^ALL\b/.test(pq)) {
+    out = out.filter(p => { const u = String(p.product || '').trim().toUpperCase(); return u && (u === pq || u.includes(pq) || pq.includes(u)); });
+    if (!out.length) return { error: `No running contract for product "${String(productArg).trim()}".` };
+  }
+  const cq = String(projectArg || '').trim().toLowerCase();
+  if (cq && !/^all\b/.test(cq)) {
+    let hit = out.filter(p => String(p.project_name || '').toLowerCase() === cq);
+    if (!hit.length) hit = out.filter(p => String(p.project_name || '').toLowerCase().includes(cq));
+    if (!hit.length) {
+      const prod = cq.includes('xrgl') ? 'XRGL' : cq.includes('grn') ? 'GRN' : (cq.includes('rll') || cq.includes('indonesia')) ? 'RLL' : '';
+      if (prod) hit = out.filter(p => String(p.project_name || '').toUpperCase().includes(prod) || String(p.product || '').toUpperCase().includes(prod));
+      if (hit.length) note = `No running contract is called "${String(projectArg).trim()}" — answered for the running ${prod} contract(s): ${hit.map(p => p.project_name).join(', ')}. `
+        + 'A Completed contract needs no ordering and is not on this list.';
+    }
+    if (!hit.length) return { error: `No running contract fits "${String(projectArg).trim()}". Only a contract with a target that is not Completed needs ordering.` };
+    out = hit;
+  }
+  return { wanted: out, note };
+}
+
+async function get_ordering_priority(args = {}) {
+  const [run, lt] = await Promise.all([opRunning(), opLeads()]);
+  if (run.error) return { error: run.error };
+  const running = run.projects.map(p => ({ contract: p.project_name, product: p.product || null, target: opN(p.target_qty),
+    end_date: p.end_date ? String(p.end_date).slice(0, 10) : null }));
+  if (!run.projects.length) return { running_contracts: [], note: 'No running contract: a contract shows on Component Ordering Priority when it has a target and is not Completed.' };
+  const w = opWanted(run.projects, args.product, args.project);
+  if (w.error) return { error: w.error, running_contracts: running };
+  const today = opDay(args._today || saToday());
+  // ALL running contracts are shared, whatever is asked for (as the screen does)
+  const shared = run.raw.map(r => [r.p, r.lines.map(l => ({ ...l }))]);
+  shareBetweenContracts(shared);
+  const wantedSet = new Set(w.wanted);
+  const contracts = [], checks = [];
+  for (let i = 0; i < run.raw.length; i++) {
+    const r = run.raw[i];
+    if (!wantedSet.has(r.p)) continue;
+    const parts = opCombine(shared[i][1]);
+    contracts.push([r.p, parts]);
+    const assemblies = r.prog.filter(x => x.build_status === 'CONTAINER').length;
+    const toOrder = parts.filter(p => Math.trunc(opN(p.needs)) > 0).length;
+    checks.push(`${r.p.project_name}: bill of materials ${r.prog.length} lines = ${assemblies} assemblies + ${r.prog.length - assemblies} part lines = `
+      + `${parts.length} different parts: ${toOrder} to order, ${parts.length - toOrder} covered`);
+  }
+  const notRead = w.wanted.filter(p => !run.raw.some(r => r.p === p)).map(p => p.project_name);
+  const viewOk = !lt.viewError;
+  const every = opBuildRows(contracts, lt.leads, lt.typed, viewOk, args.include_covered === true, today);
+  const find = String(args.part || '').trim();
+  const rows = every.filter(r => opMatches(r, find));
+  const need = rows.filter(r => !r.covered);
+  const cap = args.show_all === true ? 60 : 15;
+  const few = rows.length <= 5;                 // one part asked for: give its steps and where its stock is counted
+  const gaps = [...run.gaps];
+  if (run.failed.length) gaps.unshift(`NOT SHARED CORRECTLY — could not read ${run.failed.map(f => String(f).slice(0, 80)).join('; ')}. `
+    + 'Parts that contract also needs may show too little to order.');
+  const vn = opViewNote(lt.viewError); if (vn) gaps.push(vn);
+  if (lt.typedError) gaps.push(`The typed-in lead times (part_lead_times) could not be read (${lt.typedError.slice(0, 120)}).`);
+  const out = {
+    as_at_date: opIso(today),
+    asked_for: { product: args.product || 'all products', contract: w.wanted.length === run.projects.length ? 'all running contracts' : w.wanted.map(p => p.project_name).join(', '),
+      find: find || undefined, covered_parts_included: args.include_covered === true, contract_note: w.note },
+    running_contracts: running,
+    contracts_that_could_not_be_read: notRead.length ? { contracts: notRead,
+      warning: 'These contracts are NOT in the list below — their parts could not be read. Do not say that nothing has to be ordered for them.' } : undefined,
+    summary: { parts_to_order: need.length, with_no_lead_time: need.filter(r => r.lead_days === null).length,
+      past_their_order_by_date: need.filter(r => r.past).length, covered: rows.length - need.length || undefined,
+      find_matches: find ? `${rows.length} of ${every.length} lines` : undefined },
+    check_against_bill_of_materials: checks,
+    rows_total: rows.length, rows_shown: Math.min(rows.length, cap),
+    rows: rows.slice(0, cap).map((r, i) => ({
+      rank: i + 1, item: r.item_name + (r.universal ? '  (U)' : ''), part_no: r.stock_code || null, product: r.product || null, contract: r.contract,
+      needs_sourcing: r.covered ? 'covered' : r.needs, supplier: r.supplier || null,
+      best_days: r.best, lead_avg_days: r.lead_days, worst_days: r.worst, complete_days: r.complete, promised_days: r.promised,
+      based_on_po_lines: r.based_on || null, lead_time_source: r.source, lead_time_band: opBand(r),
+      order_by: r.order_by === null ? (opDay(r.end_date) === null && r.lead_days !== null ? 'no end date on the contract' : null) : opDmy(r.order_by),
+      order_by_date_passed: r.past || undefined,
+      steps: few && r.steps ? r.steps : undefined,
+      where_its_stock_is_counted: (few || r.universal) && r.share_note ? r.share_note : undefined })),
+    column_meanings: {
+      needs_sourcing: 'How many must still be ORDERED for the contract: what it needs, less in store, Holding, in process, on order and already built into assemblies. The same figure as the To Order tab of Production Progress. "covered" = nothing left to order.',
+      lead_avg_days: 'The lead time used: the AVERAGE days from the PO order date to the FIRST delivery, over this supplier\'s past orders on all contracts. The list is ranked on it. null = no lead time known.',
+      best_days_worst_days: 'The quickest and the slowest this supplier has delivered (PO order date to first delivery).',
+      complete_days: 'Days from the PO order date until the LAST delivery of an order — for information.',
+      promised_days: 'The days the supplier committed to on the PO.',
+      based_on_po_lines: 'How many past PO lines the figures were measured from. 1 = one single order: treat with care.',
+      order_by: 'The latest date to place the order: the contract\'s end date less the average lead time.' },
+    universal_parts: rows.some(r => r.universal) ? OP_SHARE_HINT : undefined,
+    basis: 'Same rules as the Matrix screen PRODUCTION → Component Ordering Priority: parts with no lead time first (unknown risk), then the longest average lead time first. '
+      + 'Nothing here is an order: it is the list of what must still be ordered.',
+    gaps
+  };
+  capPayload(out, 'rows');
+  out.rows_shown = out.rows.length;
+  return out;
+}
+
+// order_status / on_order_status / plan_rows of the Plan a Date page
+const opOrderStatus = (orderBy, today, amber) => {
+  if (orderBy === null) return 'grey';
+  const left = orderBy - today;
+  return left < 0 ? 'red' : left <= Math.max(Math.trunc(amber || 0), 0) ? 'amber' : 'green';
+};
+const opOnOrderStatus = (eta, neededBy, amber, today) => {
+  if (eta === null || neededBy === null) return 'grey';
+  const spare = neededBy - eta;
+  if (spare < 0) return 'red';
+  if (today !== null && today !== undefined && eta < today) return neededBy < today ? 'red' : 'amber';
+  return spare <= Math.max(Math.trunc(amber || 0), 0) ? 'amber' : 'green';
+};
+const OP_STATUS_TEXT = { green: 'In time', amber: 'Order soon', red: 'Too late', grey: 'Cannot judge' };
+function opPlanRows(parts, leads, typed, viewOk, wanted, assemblyDays, amberDays, today) {
+  const neededBy = wanted - Math.max(Math.trunc(assemblyDays || 0), 0);
+  const rows = [];
+  for (const p of parts || []) {
+    const lt = opLeadFor(p.stock_code, leads, typed, viewOk);
+    const base = { item_name: p.item_name || '', stock_code: p.stock_code || '', universal: !!p.universal,
+      share_note: p.share_note || '', needed_by: neededBy, ...lt };
+    if ((p.needs || 0) > 0) {
+      let due = lt.lead_days === null ? null : neededBy - lt.lead_days;
+      if (!opDateOk(due)) due = null;
+      rows.push({ ...base, kind: 'To order', qty: p.needs, order_by: due, eta: null,
+        days_left: due === null ? null : due - today, status: opOrderStatus(due, today, amberDays) });
+    }
+    if ((p.on_order || 0) > 0 && (p.effective_need || 0) > 0) {
+      const eta = p.eta;
+      rows.push({ ...base, kind: 'On order', qty: p.on_order, overdue: eta !== null && eta < today, order_by: null, eta,
+        days_left: eta === null ? null : neededBy - eta, status: opOnOrderStatus(eta, neededBy, amberDays, today) });
+    }
+  }
+  const rank = { red: 0, amber: 1, grey: 2, green: 3 };
+  const when = r => r.order_by !== null ? r.order_by : (r.eta !== null ? r.eta : Number.MAX_SAFE_INTEGER);
+  return rows.map((r, i) => ({ r, i })).sort((a, b) => (rank[a.r.status] - rank[b.r.status]) || (when(a.r) - when(b.r))
+    || opCmp(a.r.item_name, b.r.item_name) || opCmp(a.r.kind, b.r.kind) || (a.i - b.i)).map(x => x.r);
+}
+function opPlanStatusText(r) {
+  if (r.kind === 'To order') {
+    if (r.status === 'grey') return 'No lead time';
+    if (r.status === 'red') return `Too late by ${Math.abs(r.days_left)} d`;
+    return OP_STATUS_TEXT[r.status];
+  }
+  if (r.status === 'grey') return 'On order, no date';
+  if (r.overdue) return 'Promised date passed';
+  if (r.status === 'red') return `Arrives ${Math.abs(r.days_left)} d late`;
+  if (r.status === 'amber') return 'Arrives just in time';
+  return 'Arrives in time';
+}
+// dd/mm/yyyy as typed on the page (also d/m/yy and yyyy-mm-dd) -> day number
+function opUserDate(text) {
+  const s = String(text || '').trim();
+  let m = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(s);
+  if (m) return opDay(`${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}`);
+  // the page's formats: d/m/yyyy, d/m/yy, d-m-yyyy, d.m.yyyy (one kind of separator; a 2-digit year only with "/")
+  m = /^(\d{1,2})\/(\d{1,2})\/(\d{2}|\d{4})$/.exec(s) || /^(\d{1,2})-(\d{1,2})-(\d{4})$/.exec(s) || /^(\d{1,2})\.(\d{1,2})\.(\d{4})$/.exec(s);
+  if (!m) return null;
+  let y = +m[3];
+  if (m[3].length === 2) y += y <= 68 ? 2000 : 1900;
+  return opDay(`${String(y).padStart(4, '0')}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}`);
+}
+
+async function get_order_plan(args = {}) {
+  const [run, lt] = await Promise.all([opRunning(), opLeads()]);
+  if (run.error) return { error: run.error };
+  const names = run.projects.map(p => p.project_name);
+  if (!String(args.project || '').trim()) return { error: 'Say which contract the plan is for.', running_contracts: names };
+  const w = opWanted(run.projects, null, args.project);
+  if (w.error) return { error: w.error, running_contracts: names };
+  if (w.wanted.length !== 1) return { error: `More than one running contract fits "${String(args.project).trim()}" — say which one.`, running_contracts: w.wanted.map(p => p.project_name) };
+  const project = w.wanted[0];
+  const mine = run.raw.find(r => r.p === project);
+  if (!mine) return { error: `The build lines of ${project.project_name} could not be read: ${run.failed.filter(f => String(f).startsWith(project.project_name + ':')).join('; ') || 'no lines'}` };
+  // a whole number as the page takes it (digits only)
+  const whole = v => (typeof v === 'number' ? Number.isInteger(v) : /^\d+$/.test(String(v).trim())) ? Number(v) : NaN;
+  if (run.failed.length) return { error: `Could not work it out: ${run.failed.map(f => String(f).slice(0, 160)).join('; ')}. `
+    + 'Every running contract must be read for the plan, because parts they share are handed out between them (the Plan a Date page stops in the same way). Ask again in a moment.' };
+  const units = whole(args.units);
+  if (!Number.isInteger(units) || units < 1 || units > 100000) return { error: 'Units must be a whole number, 1 or more.' };
+  const today = opDay(args._today || saToday());
+  const wanted = opUserDate(args.wanted_date);
+  if (wanted === null) return { error: 'Give the date the first units are wanted as DD/MM/YYYY (or YYYY-MM-DD).' };
+  const thisYear = +opIso(today).slice(0, 4), wy = +opIso(wanted).slice(0, 4);
+  if (wy < thisYear - 1 || wy > thisYear + 10) return { error: `Check the year of the date: it must be between ${thisYear - 1} and ${thisYear + 10}.` };
+  const mode = /total|start/i.test(String(args.mode || '')) ? 'total' : 'more';
+  let assembly = 0;
+  if (args.assembly_days !== undefined && args.assembly_days !== null && args.assembly_days !== '') {
+    assembly = whole(args.assembly_days);
+    if (!Number.isInteger(assembly) || assembly < 0 || assembly > 999) return { error: 'Assembly days must be a whole number from 0 to 999, or left out.' };
+  }
+  let amber = 14;
+  if (args.amber_days !== undefined && args.amber_days !== null && args.amber_days !== '') {
+    amber = whole(args.amber_days);
+    if (!Number.isInteger(amber) || amber < 0 || amber > 365) return { error: 'Amber days must be a whole number from 0 to 365.' };
+  }
+  // units already built on the contract, as Production Progress counts them
+  const built = Math.trunc(Math.max(opN((mine.top || {}).available_qty), 0));
+  const target = Math.max(units, 0) + (mode === 'more' ? Math.max(built, 0) : 0);
+  const lines = opLinesFrom(opScaleLines(mine.prog, project.target_qty, target), mine.top, mine.woMap);
+  // a part other running contracts also need is shared with them (they stay
+  // at their own targets; this contract keeps its own end date for the sharing)
+  const together = [[project, lines]];
+  for (const r of run.raw) if (r.p !== project) together.push([r.p, r.lines.map(l => ({ ...l }))]);
+  shareBetweenContracts(together);
+  const same = Math.abs(opN(project.target_qty) - target) < 1e-9;
+  const parts = opCombinePlan(lines, !same);
+  const viewOk = !lt.viewError;
+  const every = opPlanRows(parts, lt.leads, lt.typed, viewOk, wanted, assembly, amber, today);
+  const find = String(args.part || '').trim();
+  const rows = every.filter(r => opMatches(r, find));
+  const count = s => rows.filter(r => r.status === s).length;
+  const dates = rows.filter(r => r.order_by !== null).map(r => r.order_by);
+  const cap = args.show_all === true ? 60 : 15;
+  const few = rows.length <= 5;
+  const gaps = [...run.gaps];
+  if (run.failed.length) gaps.unshift(`NOT SHARED CORRECTLY — could not read ${run.failed.map(f => String(f).slice(0, 80)).join('; ')}. `
+    + 'Parts that contract also needs may show too little to order.');
+  const vn = opViewNote(lt.viewError); if (vn) gaps.push(vn);
+  if (lt.typedError) gaps.push(`The typed-in lead times (part_lead_times) could not be read (${lt.typedError.slice(0, 120)}).`);
+  const neededBy = wanted - assembly;
+  const out = {
+    as_at_date: opIso(today),
+    contract: project.project_name, product: project.product || null, contract_target: opN(project.target_qty),
+    contract_note: w.note,
+    plan: { units_asked: units, counted: mode === 'more' ? `${built} already built + ${units} more` : 'from the start of the contract',
+      parts_worked_out_for_units: target, first_units_wanted: opDmy(wanted), assembly_days: assembly,
+      parts_needed_by: opDmy(neededBy), amber_days: amber,
+      rule: 'Order By = Needed By less the average lead time. Needed By = the wanted date less the assembly days.' },
+    summary: { lines: rows.length, green_in_time: count('green'), amber_order_soon: count('amber'), red_too_late: count('red'),
+      grey_cannot_be_judged: count('grey'), earliest_order_by: dates.length ? opDmy(Math.min(...dates)) : null,
+      find_matches: find ? `${rows.length} of ${every.length} lines` : undefined,
+      nothing_to_do: every.length ? undefined : 'Nothing has to be ordered and nothing is on order for this plan.' },
+    rows_total: rows.length, rows_shown: Math.min(rows.length, cap),
+    rows: rows.slice(0, cap).map(r => ({
+      item: r.item_name + (r.universal ? '  (U)' : ''), part_no: r.stock_code || null, what: r.kind, qty: r.qty, supplier: r.supplier || null,
+      best_days: r.best, lead_avg_days: r.lead_days, worst_days: r.worst,
+      order_by: r.kind === 'To order' ? opDmy(r.order_by) : undefined,
+      supplier_promised_date: r.kind === 'On order' ? opDmy(r.eta) : undefined,
+      days_left: r.days_left, needed_by: opDmy(r.needed_by), colour: r.status, status: opPlanStatusText(r),
+      steps: few && r.steps ? r.steps : undefined,
+      where_its_stock_is_counted: (few || r.universal) && r.share_note ? r.share_note : undefined })),
+    column_meanings: {
+      what: 'To order = still has to be ordered. On order = a purchase order is already out for it.',
+      days_left: 'To order: days from today to the Order By date; a minus figure = that date has passed. On order: days between the supplier\'s promised date and Needed By; a minus figure = it arrives late.',
+      colour: 'green = in time; amber = order soon (or the PO\'s promised date has passed); red = too late for the wanted date at the average lead time; grey = cannot be judged (no lead time, or no promised date).' },
+    universal_parts: rows.some(r => r.universal) ? OP_SHARE_HINT : undefined,
+    basis: 'Same rules as the Plan a Date page of Matrix Component Ordering Priority: the To Order calculation of Production Progress run for that number of units. '
+      + 'Matrix does not hold a build time: assembly days is what the person gives (0 if not given). Nothing is saved or ordered.',
+    gaps
+  };
+  capPayload(out, 'rows');
+  out.rows_shown = out.rows.length;
+  return out;
+}
+
+// 30-12-2026 — the To Order lines of a ladder, SHARED with the other running
+// contracts (Production Progress 28/12/2026: _order_rows with _others). Only
+// the needs-sourcing figure of a shared line changes (x.src) and its share of
+// the stock is kept beside it (x.sh); the view lines themselves are NOT
+// touched, so bars, buildable now, secured and the gating line stay this
+// contract's own physical position, as on the screen. A contract that is not
+// running (Completed, or no target) is not shared.
+async function shareLadder(proj, L, gaps) {
+  if (!proj || !isRunningContract(proj)) return;
+  const run = await opRunning();
+  if (run.error) { gaps.push(`NOT SHARED — the other running contracts could not be read (${run.error}), so parts they also need may be counted twice.`); return; }
+  const me = String(proj.project_name || '');
+  const failed = run.failed.filter(f => !String(f).startsWith(`${me}:`));
+  if (failed.length) gaps.push(`NOT SHARED — could not read ${failed.map(f => String(f).slice(0, 80)).join('; ')}, so parts those contracts also need may be counted twice.`);
+  const others = run.raw.filter(r => String(r.p.project_name || '') !== me);
+  if (!others.length) return;
+  const mine = L.orderRows.map(x => ({ ...x.r, _effective_need: x.eff, _needs_sourcing: x.src }));
+  shareBetweenContracts([[proj, mine], ...others.map(r => [r.p, r.lines.map(l => ({ ...l }))])]);
+  L.orderRows.forEach((x, i) => { const ln = mine[i]; if (ln._shared) { x.src = ln._needs_sourcing; x.sh = ln; } });
+  L.toSource = L.orderRows.filter(x => x.src > 0).sort((a, b) => b.src - a.src);
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 30-12-2026: get_castings_status — the two X-rayed castings (Housing Front
+// Main, Rear Cross) on the route Vestcast → Rippel → Gammex X-ray → Rippel,
+// as the Matrix Castings Process screen (frm_castings_process.py, tabs ① to
+// ④) reads it: load_state, batch_state, batch_step, to_confirm, to_sign.
+// Quantities come from the deliveries and ESOs themselves; casting_batches
+// only links them. NOT read here (the screen's tab ③ shows them): castings
+// that went to Gammex the old way (Book Arrival / the ESO screen).
+// Read-only.
+// ══════════════════════════════════════════════════════════════════════════
+const CAST_NAMES = { '4E1-1A-AA': 'Housing Front Main', '4E1-3A-AZ': 'Rear Cross' };
+const castInt = v => { const n = Number(v); return Number.isFinite(n) ? Math.trunc(n) : 0; };
+const castBase = code => String(code || '').trim().split(' Rev')[0].split(' rev')[0].trim().split('_')[0].toUpperCase();
+const castName = code => CAST_NAMES[castBase(code)] || '';
+async function castByIds(table, cols, ids) {
+  const out = new Map();
+  const list = [...new Set(ids.filter(i => i !== null && i !== undefined))].sort((a, b) => (a > b) - (a < b));
+  for (let i = 0; i < list.length; i += 100) {
+    const part = await fetchAll(table, cols, { order: 'id', mod: q => q.in('id', list.slice(i, i + 100)) });
+    if (part.error) return { error: part.error };
+    for (const r of part.data) out.set(r.id, r);
+  }
+  return { map: out };
+}
+function castBatchState(b) {
+  if (b.status === 'PENDING') return 'Booking not finished';
+  if (!b._d) return 'Delivery not found';
+  if (!b._visual_done) return 'Waiting for visual QC';
+  if (b._vok <= 0) return 'All rejected at visual QC — RN to Vestcast';
+  const bits = [];
+  if (b._ready) bits.push(`${b._ready} in Holding _C`);
+  if (b._out) bits.push(`${b._out} at Gammex`);
+  if (b._xwait) bits.push(`${b._xwait} back, X-ray result to book`);
+  if (bits.length) return bits.join(' · ');
+  if (b.grn_number) return `Done — Vestcast slip ${b.grn_number}`;
+  if (b._xok <= 0) return 'Done — all failed, nothing to pay Vestcast';
+  return 'All X-rayed — make the Vestcast slip';
+}
+function castBatchStep(b) {
+  if (b.status === 'PENDING' || !b._d) return 0;
+  if (!b._visual_done) return 1;
+  if (b._xwait) return 4;
+  if (b._ready) return 2;
+  if (b._out) return 3;
+  if (b._resolved && !b.grn_number && b._xok) return 1;
+  return 0;
+}
+async function get_castings_status(args = {}) {
+  const cb = await fetchAll('casting_batches', '*', { order: 'id', maxRows: 20000 });
+  if (cb.error) return { error: /does not exist|could not find|42p01|pgrst205/i.test(String(cb.error))
+    ? 'The Castings Process tables are not on this database (casting_batches_setup_10Dec.sql).' : cb.error };
+  const rows = cb.data || [];
+  const live = t => rows.filter(r => r.row_type === t && r.status !== 'FAILED').map(r => ({ ...r }));
+  const batches = live('BATCH'), sends = live('SEND'), xrays = live('XRAY');
+  const gaps = [];
+  const [dels, sos] = await Promise.all([
+    castByIds('po_deliveries', 'id, qty_delivered, qty_passed_qc, qty_rejected, qc_status, delivery_date, delivery_note, line_ref', [...batches, ...xrays].map(r => r.delivery_id)),
+    castByIds('service_orders', 'id, so_number, status, qty_sent, qty_returned, notes, to_facility, raised_date', sends.map(s => s.so_id))
+  ]);
+  if (dels.error) return { error: dels.error };
+  if (sos.error) return { error: sos.error };
+  const hasConfirm = rows.some(r => Object.prototype.hasOwnProperty.call(r, 'eso_confirmed_at'));
+  for (const x of xrays) {
+    const d = dels.map.get(x.delivery_id) || null;
+    const done = !!d && String(d.qc_status || '') === 'Complete';
+    x._d = d; x._back = d ? castInt(d.qty_delivered) : 0;
+    x._waiting = !!d && String(d.qc_status || '') === 'Awaiting QC';
+    x._ok = done ? castInt(d.qty_passed_qc) : 0; x._rej = done ? castInt(d.qty_rejected) : 0; x._done = done;
+  }
+  for (const s of sends) {
+    const so = sos.map.get(s.so_id) || null;
+    const rev = !!so && String(so.notes || '').trim().toUpperCase().startsWith('REVERSED');
+    const isLive = s.status === 'DONE' && !rev;
+    s._so = so; s._reversed = rev;
+    s._sent = isLive ? (so ? castInt(so.qty_sent) : castInt(s.qty)) : 0;
+    s._xrays = xrays.filter(x => x.parent_id === s.id);
+    s._back = s._xrays.reduce((t, x) => t + x._back, 0);
+    s._out = Math.max(s._sent - s._back, 0);
+    // 29/12/2026 (c): the automatic ESO still to be confirmed by a person
+    s._to_confirm = !!(isLive && s.eso_number && Object.prototype.hasOwnProperty.call(s, 'eso_confirmed_at') && !s.eso_confirmed_at);
+  }
+  for (const b of batches) {
+    const d = dels.map.get(b.delivery_id) || null;
+    const done = !!d && String(d.qc_status || '') === 'Complete';
+    b._d = d; b._visual_done = done;
+    b._delivered = d ? castInt(d.qty_delivered) : castInt(b.qty);
+    b._vok = done ? castInt(d.qty_passed_qc) : 0; b._vrej = done ? castInt(d.qty_rejected) : 0;
+    const bs = sends.filter(s => s.parent_id === b.id);
+    b._sent = bs.reduce((t, s) => t + s._sent, 0);
+    b._ready = done ? Math.max(b._vok - b._sent, 0) : 0;
+    b._out = bs.reduce((t, s) => t + s._out, 0);
+    const bx = bs.flatMap(s => s._xrays);
+    b._xwait = bx.filter(x => x._waiting).reduce((t, x) => t + x._back, 0);
+    b._xok = bx.reduce((t, x) => t + x._ok, 0); b._xrej = bx.reduce((t, x) => t + x._rej, 0);
+    b._resolved = done && b._ready === 0 && b._out === 0 && b._xwait === 0 && b.status !== 'PENDING';
+    b._state = castBatchState(b); b._step = castBatchStep(b);
+    for (const s of bs) { s._batch = b; for (const x of s._xrays) { x._batch = b; x._send = s; } }
+  }
+  const want = String(args.casting || '').trim().toUpperCase();
+  const fits = r => !want || castBase(r.part_code || r.part_base).includes(want) || castName(r.part_code || r.part_base).toUpperCase().includes(want);
+  // pink slips of this screen that still wait for the QC signature (GR_SENT)
+  const mine = new Set([...batches, ...xrays].map(r => r.grn_number).filter(Boolean).map(String));
+  let open = new Set();
+  if (mine.size) {
+    const g = await fetchAll('grn_records', 'grn_number, status', { order: 'id', mod: q => q.eq('status', 'GR_SENT'), maxRows: 20000 });
+    if (g.error) gaps.push(`Pink slips to sign could not be read (${g.error}).`);
+    else open = new Set(g.data.map(r => String(r.grn_number)));
+  }
+  const toSign = [];
+  for (const x of xrays) if (fits(x) && x.grn_number && open.has(String(x.grn_number)))
+    toSign.push({ pink_slip: x.grn_number, from: 'Gammex', eso: x.eso_number || null, casting: castName(x.part_code || x.part_base) || null });
+  for (const b of batches) if (fits(b) && b.grn_number && open.has(String(b.grn_number)))
+    toSign.push({ pink_slip: b.grn_number, from: 'Vestcast', delivery_note: b.delivery_note || null, casting: castName(b.part_code) || null });
+  const toConfirm = sends.filter(s => s._to_confirm && fits(s)).map(s => ({ eso: s.eso_number, casting: castName(s.part_code || s.part_base) || null,
+    sent: s._sent, still_at_gammex: s._out, vestcast_delivery_note: (s._batch || {}).delivery_note || null }));
+  const openB = batches.filter(b => fits(b) && (b._step > 0 || b.status === 'PENDING' || !b._d));
+  const sum = (list, f) => list.reduce((t, r) => t + f(r), 0);
+  const fb = batches.filter(fits);
+  const vis = fb.filter(b => b._step === 1 && !b._visual_done);
+  const slipDue = fb.filter(b => b._step === 1 && b._visual_done);
+  const cap = args.show_all === true ? 100 : 20;
+  const out = {
+    castings_covered: 'Housing Front Main (4E1-1A-AA) and Rear Cross (4E1-3A-AZ) — the two castings that are X-rayed at Gammex',
+    asked_for: want ? args.casting : 'both castings',
+    waiting_now: {
+      '1_waiting_for_visual_QC': { deliveries: vis.length, castings: sum(vis, b => b._delivered), next: 'QC — visual check on tab ① of the Castings Process screen' },
+      '2_in_Holding_C_to_send_to_Gammex': { deliveries: fb.filter(b => b._ready > 0).length, castings: sum(fb, b => b._ready), next: 'Stores — send to Gammex on tab ② (Matrix raises AND dispatches the ESO in the same press)' },
+      '3_at_Gammex': { esos: sends.filter(s => fits(s) && s._out > 0).length, castings: sum(sends.filter(fits), s => s._out), next: 'when Gammex delivers, Stores book it back on tab ④' },
+      '4_back_waiting_for_the_X_ray_result': { returns: xrays.filter(x => fits(x) && x._waiting).length, castings: sum(xrays.filter(x => fits(x) && x._waiting), x => x._back), next: 'QC — book the X-ray result on tab ④' },
+      fully_X_rayed_without_a_Vestcast_slip: slipDue.length || undefined
+    },
+    automatic_esos_to_confirm: (hasConfirm || !rows.length) ? toConfirm : 'not on this database (castings_eso_confirm_29Dec.sql not run)',
+    pink_slips_waiting_for_the_QC_signature: toSign,
+    x_ray_results_booked: { passed: sum(xrays.filter(fits), x => x._ok), failed_against_vestcast: sum(xrays.filter(fits), x => x._rej) },
+    open_deliveries_total: openB.length, open_deliveries_shown: Math.min(openB.length, cap),
+    open_deliveries: openB.slice(0, cap).map(b => ({ casting: castName(b.part_code) || b.part_code || null, vestcast_delivery_note: b.delivery_note || null,
+      delivered: b._delivered, passed_visual_QC: b._visual_done ? b._vok : null, rejected_visual_QC: b._visual_done ? b._vrej : null,
+      sent_to_gammex: b._sent, x_ray_passed: b._xok, x_ray_failed: b._xrej, where_it_is_now: b._state })),
+    rules: [
+      'The ESO to Gammex is raised AND dispatched automatically when Stores press "Raise + dispatch ESO" on tab ②. Nobody raises it again on the ESO screen. A person then CONFIRMS it (tab ③, Confirm ESO) after checking it against the delivery note.',
+      'After an X-ray result is booked Matrix makes the Gammex pink slip; it waits for the QC signature until it is opened and signed (Quality Acceptance Control Card).',
+      'An X-ray fail is rejected against Vestcast (the casting supplier), not Gammex.'
+    ],
+    not_included: 'Castings that went to Gammex the old way (Book Arrival / the ESO screen) and the other castings (no X-ray) — see the Castings Process screen, Overview and tab ③.',
+    basis: 'Same reads and rules as the Matrix Castings Process screen (RECEIVE/DISPATCH → Castings Process), tabs ① to ④.',
+    gaps
+  };
+  return capPayload(out, 'open_deliveries');
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// 30-12-2026: get_help_guide — "how do I ...?" answered from the SAME guides
+// the "?" button shows on every Matrix screen (help_guides / help_steps,
+// frm_help.py). Only guides that are switched on (active). Pictures are never
+// read. A guide whose steps point at items of the screen can be walked
+// through in Matrix ("Walk me through": a red frame round each item).
+// Read-only.
+// ══════════════════════════════════════════════════════════════════════════
+const HELP_STOP = new Set(('how do does did can could would should will what where when which who why the and for with from into onto '
+  + 'this that these those you your our are was were been have has had not but any all one out off its it is in on of to a an i we my me '
+  + 'matrix screen please show tell help guide steps step need want').split(' '));
+async function get_help_guide(args = {}) {
+  const g = await fetchAll('help_guides', 'id, title, area, screen_file, keywords, summary, sort_order, active', { order: 'id', mod: q => q.eq('active', true) });
+  if (g.error) return { error: /does not exist|could not find|42p01|pgrst205/i.test(String(g.error)) ? 'The Help guides are not on this database.' : g.error };
+  let guides = g.data || [];
+  const gaps = [];
+  // which guides can be walked through (a step with a target_key)
+  const walk = new Set();
+  const w = await fetchAll('help_steps', 'guide_id, target_key', { order: 'id', mod: q => q.not('target_key', 'is', null) });
+  if (w.error) gaps.push('Which guides have a walkthrough could not be read.');
+  else for (const r of w.data) if (String(r.target_key || '').trim()) walk.add(String(r.guide_id));
+  const screen = String(args.screen || '').trim().toLowerCase();
+  if (screen) guides = guides.filter(x => String(x.screen_file || '').toLowerCase().includes(screen)
+    || String(x.area || '').toLowerCase().includes(screen) || String(x.title || '').toLowerCase().includes(screen));
+  const words = [...new Set(String(args.question || '').toLowerCase().split(/[^a-z0-9]+/).filter(x => x.length >= 2 && !HELP_STOP.has(x)))];
+  const list = x => ({ how_do_i: String(x.title || ''), area: x.area || null, screen_file: x.screen_file || null, walk_me_through: walk.has(String(x.id)) || undefined });
+  const byOrder = (a, b) => (num(a.sort_order) - num(b.sort_order)) || String(a.title || '').localeCompare(String(b.title || ''));
+  if (!words.length) {
+    const sorted = guides.slice().sort((a, b) => String(a.area || '').localeCompare(String(b.area || '')) || byOrder(a, b));
+    return capPayload({ guides_total: sorted.length, guides_shown: Math.min(sorted.length, 80), guides: sorted.slice(0, 80).map(list),
+      note: 'These are the "?" guides of Matrix. Ask for one by its question to get its steps.', gaps }, 'guides');
+  }
+  const scored = guides.map(x => {
+    const title = String(x.title || '').toLowerCase(), rest = [x.keywords, x.summary, x.area, x.screen_file].map(v => String(v || '')).join(' ').toLowerCase();
+    let s = 0; for (const wd of words) { if (title.includes(wd)) s += 3; else if (rest.includes(wd)) s += 1; }
+    return { x, s, hit: words.filter(wd => title.includes(wd) || rest.includes(wd)).length };
+  }).filter(o => o.s > 0).sort((a, b) => (b.hit - a.hit) || (b.s - a.s) || ((walk.has(String(b.x.id)) ? 1 : 0) - (walk.has(String(a.x.id)) ? 1 : 0)) || byOrder(a.x, b.x));
+  if (!scored.length) return { found: false, searched_for: words.join(' '),
+    note: 'No "?" guide in Matrix fits this. Do not make up steps: say that there is no guide yet and that Gerhard can add one.', guides_on_file: guides.length, gaps };
+  const best = scored[0].x;
+  const st = await fetchAll('help_steps', 'id, step_no, instruction, why, expect, target_key', { order: 'id', mod: q => q.eq('guide_id', best.id) });
+  if (st.error) return { error: `The steps of "${best.title}" could not be read: ${st.error}` };
+  // the order Matrix shows them in (frm_help._load_steps): step number (none = 0), then id
+  st.data.sort((a, b) => (Math.trunc(Number(a.step_no) || 0) - Math.trunc(Number(b.step_no) || 0)) || (Math.trunc(Number(a.id) || 0) - Math.trunc(Number(b.id) || 0)));
+  const canWalk = walk.has(String(best.id));
+  return { found: true,
+    guide: { how_do_i: String(best.title || ''), area: best.area || null, screen_file: best.screen_file || null, summary: best.summary || null,
+      steps: st.data.map((r, i) => ({ step: i + 1, do: r.instruction || '', why: r.why || undefined, you_should_see: r.expect || undefined })) },
+    in_matrix: canWalk
+      ? 'This guide can be WALKED THROUGH in Matrix: open the screen, press "?" (top right), pick this guide (green, with ▶) and press "Walk me through". Matrix puts a red frame round each item in turn and moves on when the step is done. The user does every step, so a booking made while following it is a real booking.'
+      : 'In Matrix: open the screen and press "?" (top right) — the same guide opens beside the screen.',
+    other_guides_that_may_fit: scored.slice(1, 6).map(o => list(o.x)),
+    rule: 'Give EVERY step, numbered, with its "do" text WORD FOR WORD — do not shorten, merge, reword or leave out a step, and do not add steps of your own. '
+      + 'After the steps, offer the "why" and "you should see" of each step if the person wants them; give those word for word too.',
+    screen_rule: 'This guide gives the screen as a FILE and an AREA only. Name the screen by the words the guide itself uses (its question and summary). '
+      + 'Do NOT name a menu or a menu path for it — the guide does not hold one.',
+    gaps };
 }
 
 // ── 16-11-2026: get_production_plan — Louis's Production Plan, any project ──
@@ -5054,11 +6081,11 @@ const TOOL_SOURCES = {
   get_time_lost:                 ['po_deliveries', 'service_orders', 'rejection_tracking', 'po_lines', 'supplier_po', 'stock_items', 'component_movements', 'v_rll_build_readiness', 'v_grn40_build_readiness', 'projects'],
   // 24-12-2026 (a)/(b): + final_dispatches, build_roots, stock_items (RLL model), work_orders / work_order_lines (build progress)
   get_changes:                   ['production_snapshots'],
-  get_rll_units_built:           ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items', 'weapon_serials'],
-  get_sub_builds_completed:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items'],
-  get_sub_builds_hampering:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items'],
-  get_sub_build_priorities:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items'],
-  get_project_progress:          ['v_rll_build_progress', 'projects'],
+  get_rll_units_built:           ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items', 'weapon_serials', 'v_build_progress', 'sight_transfers'],
+  get_sub_builds_completed:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items', 'v_build_progress', 'sight_transfers'],
+  get_sub_builds_hampering:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items', 'v_build_progress', 'sight_transfers'],
+  get_sub_build_priorities:      ['v_rll_build_progress', 'v_rll_build_effective', 'build_dependencies', 'projects', 'final_dispatches', 'build_roots', 'stock_items', 'v_build_progress', 'sight_transfers'],
+  get_project_progress:          ['v_rll_build_progress', 'projects', 'v_build_progress', 'sight_transfers'],
   get_rll_deadline_risk:         ['v_rll_build_readiness', 'stock_items', 'part_lead_times', 'projects'],
   get_open_work_orders:          ['work_orders', 'service_orders', 'projects'],
   get_open_po_value:             ['v_po_payables', 'v_finance_po_reconciliation'],
@@ -5073,7 +6100,12 @@ const TOOL_SOURCES = {
   list_projects:                 ['projects'],
   get_part_position:             ['po_lines', 'supplier_po', 'po_deliveries', 'rejection_tracking', 'stock_items', 'service_orders', 'annealing_batches', 'work_orders', 'component_movements'],
   get_bluecard_answers:          ['weapon_builds', 'weapon_fat_results', 'weapon_pdi_results'],
-  get_build_progress:            ['v_build_progress', 'build_dependencies', 'build_roots', 'stock_items', 'projects', 'final_dispatches', 'work_orders', 'work_order_lines'],
+  get_build_progress:            ['v_build_progress', 'build_dependencies', 'build_roots', 'stock_items', 'projects', 'final_dispatches', 'sight_transfers', 'work_orders', 'work_order_lines'],
+  // 30-12-2026
+  get_ordering_priority:         ['v_build_progress', 'v_part_lead_times_measured', 'part_lead_times', 'projects', 'build_roots', 'stock_items', 'final_dispatches', 'sight_transfers', 'work_orders', 'work_order_lines'],
+  get_order_plan:                ['v_build_progress', 'v_part_lead_times_measured', 'part_lead_times', 'projects', 'build_roots', 'stock_items', 'final_dispatches', 'sight_transfers', 'work_orders', 'work_order_lines'],
+  get_castings_status:           ['casting_batches', 'po_deliveries', 'service_orders', 'grn_records'],
+  get_help_guide:                ['help_guides', 'help_steps'],
   get_production_plan:           ['production_plan_activities', 'production_plan_meta'],
   get_paint_costing:             ['consumable_invoices', 'v_paint_standard_per_unit', 'v_paint_usage_check', 'finishing_bom', 'consumable_project_allocations'],
   get_cashflow:                  ['cf_months', 'cf_sections', 'cf_groups', 'cf_lines', 'cf_entries', 'cf_bank_accounts', 'cf_bank_balances', 'cf_settings'],
@@ -5095,7 +6127,10 @@ const SOURCE_LABELS = {
   cf_months: 'Cashflow', cf_sections: 'Cashflow', cf_groups: 'Cashflow', cf_lines: 'Cashflow', cf_entries: 'Cashflow',
   cf_bank_accounts: 'Cashflow bank balances', cf_bank_balances: 'Cashflow bank balances', cf_settings: 'Cashflow',
   consumable_invoices: 'Consumables Costing invoice log', v_paint_standard_per_unit: 'Paint standard per unit',
-  v_paint_usage_check: 'Paint usage checks', finishing_bom: 'Finishing BOM', consumable_project_allocations: 'Consumables allocations'
+  v_paint_usage_check: 'Paint usage checks', finishing_bom: 'Finishing BOM', consumable_project_allocations: 'Consumables allocations',
+  // 30-12-2026
+  v_part_lead_times_measured: 'measured lead times (Component Ordering Priority)', sight_transfers: 'GRN sights sent to HQ',
+  casting_batches: 'Castings Process', grn_records: 'pink slips', help_guides: 'Matrix "?" guides', help_steps: 'Matrix "?" guides'
 };
 const saClock = () => new Intl.DateTimeFormat('en-GB', { timeZone: 'Africa/Johannesburg', day: '2-digit',
   month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date()).replace(',', '');
@@ -5184,6 +6219,10 @@ async function runToolCore(name, input) {
     if (name === 'get_build_progress')            return await get_build_progress(input.project, input.show_all === true);
     if (name === 'get_production_plan')           return await get_production_plan(input.project, input.show_all === true);
     if (name === 'get_cashflow')                  return await get_cashflow(input);
+    if (name === 'get_ordering_priority')         return await get_ordering_priority(input);
+    if (name === 'get_order_plan')                return await get_order_plan(input);
+    if (name === 'get_castings_status')           return await get_castings_status(input);
+    if (name === 'get_help_guide')                return await get_help_guide(input);
     return { error: `Unknown tool: ${name}` };
   } catch (err) {
     return { error: `Tool ${name} failed: ${err.message}` };
@@ -5202,7 +6241,9 @@ async function runToolCore(name, input) {
 // The date line is a separate, uncached block so the cache survives the day.
 
 // 11-12-2026 (c): topics Gerhard has not signed off yet.
-const UNVERIFIED_TOOLS = new Set(['get_paint_costing', 'find_data']);
+const UNVERIFIED_TOOLS = new Set(['get_paint_costing', 'find_data',
+  // 30-12-2026: new, not yet signed off by Gerhard (sign off: add the tool's name to BOT_VERIFIED_TOOLS)
+  'get_ordering_priority', 'get_order_plan', 'get_castings_status', 'get_help_guide']);
 const UNVERIFIED_NOTE = '⚠ Still being verified: this answer uses a part of Matrix the bot has only just been given. '
   + 'Please check the figures with Gerhard before using them.';
 function unverifiedTools(toolsUsed) {
