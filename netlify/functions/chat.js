@@ -2764,7 +2764,7 @@ function screenSummary(m) {
     secured_incl_process_and_on_order: secured, target: m.target,
     assembly_completion_pct: asmPct, lines_needing_sourcing: sourcing,
     gating_line: limiting ? { item_name: limiting.item_name, stock_code: limiting.stock_code,
-      in_store: num(limiting.available_qty), needed: num(limiting.need_total),
+      in_store: L.inStore ? L.inStore(limiting) : num(limiting.available_qty), needed: num(limiting.need_total),
       holds_up: m.heldUpBy(limiting).slice(0, 6) } : null
   };
 }
@@ -4549,8 +4549,15 @@ function buildLadder(rows, top, woMap, parentNames, depRows, target) {
   const moved = r => movedUpOnly(r) + woOutFor(r);
   const parentLabel = r => { const c = String(r.dependant_code || ''); const p = byId.get(c); return p && p.item_name ? String(p.item_name) : (parentNames.get(c) || c); };
   const lineName = r => isShared(r) ? `${r.item_name || ''} · in ${parentLabel(r)}` : String(r.item_name || '');
-  const builtOf = r => Math.max(n0(r.available_qty), 0) + moved(r);
-  const qtyFor = (r, mode) => { let q = n0(r.available_qty); if (mode !== 'ready') q += n0(r.holding_qty) + n0(r.in_process_qty); if (mode === 'order') q += n0(r.on_order_qty); return Math.max(q, 0); };
+  // 02-01-2027 — THE CENTRAL POOL (Matrix frm_production_progress.py of 02/01/2027, _in_store / _reserved):
+  // once production_progress_pool_2Jan.sql is run, v_build_progress gives In store (raw_store_qty) and
+  // Available (available_qty = In store less what is promised to work orders). Parts promised to a work
+  // order are not "buildable now", but they are in the building: they count for Built, Secured and To
+  // Order. With the view as it was the two figures are the same, so nothing here changes.
+  const inStore = r => { const p = (r.raw_store_qty === null || r.raw_store_qty === undefined) ? r.available_qty : r.raw_store_qty; return Math.max(n0(p), 0); };
+  const reservedOf = r => Math.max(inStore(r) - Math.max(n0(r.available_qty), 0), 0);
+  const builtOf = r => inStore(r) + moved(r);
+  const qtyFor = (r, mode) => { let q = n0(r.available_qty); if (mode !== 'ready') { if (r.raw_store_qty !== null && r.raw_store_qty !== undefined) q = n0(r.raw_store_qty); q += n0(r.holding_qty) + n0(r.in_process_qty); } if (mode === 'order') q += n0(r.on_order_qty); return Math.max(q, 0); };
   const capCache = new Map();
   const capacity = (r, mode, seen) => {
     const cid = r.component_id ? String(r.component_id) : `#${rows.indexOf(r)}`;
@@ -4593,8 +4600,9 @@ function buildLadder(rows, top, woMap, parentNames, depRows, target) {
   }
   const orderRows = rows.filter(r => r.build_status !== 'CONTAINER').map(r => {
     const need = Math.max(n0(r.need_total), 0), eff = Math.max(need - moved(r), 0);
-    const src = Math.max(eff - Math.max(n0(r.available_qty), 0) - Math.max(n0(r.holding_qty), 0) - Math.max(n0(r.in_process_qty), 0) - Math.max(n0(r.on_order_qty), 0), 0);
-    return { r, eff, src };
+    const store = inStore(r), res = reservedOf(r);      // 02-01-2027: In store covers the need, also the promised parts
+    const src = Math.max(eff - store - Math.max(n0(r.holding_qty), 0) - Math.max(n0(r.in_process_qty), 0) - Math.max(n0(r.on_order_qty), 0), 0);
+    return { r, eff, src, store, res };
   });
   const toSource = orderRows.filter(x => x.src > 0).sort((a, b) => b.src - a.src);
   const asm = rows.filter(isAssembly);
@@ -4606,19 +4614,20 @@ function buildLadder(rows, top, woMap, parentNames, depRows, target) {
     let lim = real[0]; for (const r of real) if (cover(r) < cover(lim)) lim = r;
     gatingRow = lim;
     const held = heldUpBy(lim), mv = moved(lim);
-    gating = `${lineName(lim)} — ${Math.floor(n0(lim.available_qty))} of ${Math.floor(n0(lim.need_total))} in store`
+    gating = `${lineName(lim)} — ${Math.floor(inStore(lim))} of ${Math.floor(n0(lim.need_total))} in store`
+      + (reservedOf(lim) > 0 ? ` (${Math.floor(reservedOf(lim))} of them reserved for work orders)` : '')
       + (mv > 0 ? ` (+${Math.floor(mv)} already built into assemblies)` : '') + (held ? `; holds up ${held}` : '');
   }
   // every assembly: built / buildable / in process / on order / gap (sets, capped to the target)
   const bands = r => {
     if (target <= 0) return null;
     const mv = moved(r);
-    const b = Math.min(builtOf(r), target), rd = Math.min(capacity(r, 'ready') + mv, target),
+    const b = Math.min(builtOf(r), target), rd = Math.min(capacity(r, 'ready') + reservedOf(r) + mv, target),   // 02-01-2027: the line's own promised units stay built
           wp = Math.min(capacity(r, 'wip') + mv, target), od = Math.min(capacity(r, 'order') + mv, target);
     return { built: Math.floor(b), buildable_now: Math.floor(Math.max(rd - b, 0)), in_process: Math.floor(Math.max(wp - rd, 0)),
              on_order: Math.floor(Math.max(od - wp, 0)), no_cover: Math.floor(Math.max(target - od, 0)) };
   };
-  return { byId, children, isShared, woOutFor, moved, movedUpOnly, builtOf, capacity, isAssembly, heldUpBy, parentLabel, lineName,
+  return { byId, children, isShared, woOutFor, moved, movedUpOnly, builtOf, inStore, reservedOf, capacity, isAssembly, heldUpBy, parentLabel, lineName,
     roots, root, built, buildable, secured, orderRows, orderOf: new Map(orderRows.map(x => [x.r, x])), toSource, asm, asmPct, real,
     gating, gatingRow, bands };
 }
@@ -4756,7 +4765,9 @@ async function get_build_progress(projectArg, showAll) {
     // 30-12-2026: a part other running contracts also need shows ITS SHARE of the one stock (x.sh), as the To Order tab does
     to_source: toSource.slice(0, cap).map(x => { const s = x.sh || x.r; return { line: lineName(x.r) + (x.sh && x.sh._universal ? '  (U)' : ''),
       code: x.r.stock_code || '', need: Math.floor(x.eff),
-      in_store: Math.floor(n0(s.available_qty)), holding_and_in_process: Math.floor(n0(s.holding_qty) + n0(s.in_process_qty)),
+      in_store: Math.floor(x.sh ? n0(x.sh.available_qty) : (x.store === undefined ? n0(s.available_qty) : x.store)),
+      reserved_for_work_orders: x.res > 0 ? Math.floor(Math.min(x.res, x.sh ? Math.max(n0(x.sh.available_qty), 0) : x.res)) : undefined,   // 02-01-2027
+      holding_and_in_process: Math.floor(n0(s.holding_qty) + n0(s.in_process_qty)),
       on_order: Math.floor(n0(s.on_order_qty)), short: Math.floor(x.src),
       eta: x.r.supplier_latest_eta ? String(x.r.supplier_latest_eta).slice(0, 10) : null, eta_passed: !!x.r.eta_overdue,
       shared_between_contracts: x.sh ? x.sh._share_note : undefined }; }),
@@ -4765,7 +4776,9 @@ async function get_build_progress(projectArg, showAll) {
       + 'The assemblies, buildable now, secured and the gating line show this contract\'s own physical position (not shared).' : undefined,
     basis: 'Same method and view as the Matrix Production Progress screen (v_build_progress): complete SETS counted from the top '
       + 'assembly down, built = in store + already built into the assembly above + still out on an open Work Order. '
-      + 'Units dispatched to the customer on this contract count as assembled. Material position only — not build time.',
+      + 'Units dispatched to the customer on this contract count as assembled. Material position only — not build time. '
+      + 'Parts reserved for a work order (raised, not yet issued) are in store but not free: they do not count for buildable now; '
+      + 'they do count for built, secured and what must still be ordered (they are not ordered again).',
     gaps
   };
   return capPayload(out, 'assemblies');
@@ -4903,7 +4916,13 @@ function shareBetweenContracts(contracts) {
 function opLinesFrom(rows, top, woMap) {
   const copy = (rows || []).map(r => ({ ...r }));
   const L = buildLadder(copy, top ? { ...top } : null, woMap || new Map(), new Map(), [], 0);
-  return L.orderRows.map(x => ({ ...x.r, _effective_need: x.eff, _needs_sourcing: x.src }));
+  return L.orderRows.map(ladderLine);
+}
+// 02-01-2027: one To Order line as the Matrix screen hands it on (_order_rows): with parts promised to a
+// work order the line carries In store where it carried Available, so the sharing between contracts and
+// the ordering tools count the promised parts as stock as well.
+function ladderLine(x) {
+  return { ...x.r, ...(x.res > 0 ? { available_qty: x.store } : {}), _reserved_wo: x.res || 0, _effective_need: x.eff, _needs_sourcing: x.src };
 }
 // Python round(x, 6): rounded from the number's exact value; an exact half goes
 // to the even 6th decimal (toFixed alone would take an exact half upwards)
@@ -5385,7 +5404,7 @@ async function shareLadder(proj, L, gaps) {
   if (failed.length) gaps.push(`NOT SHARED — could not read ${failed.map(f => String(f).slice(0, 80)).join('; ')}, so parts those contracts also need may be counted twice.`);
   const others = run.raw.filter(r => String(r.p.project_name || '') !== me);
   if (!others.length) return;
-  const mine = L.orderRows.map(x => ({ ...x.r, _effective_need: x.eff, _needs_sourcing: x.src }));
+  const mine = L.orderRows.map(ladderLine);
   shareBetweenContracts([[proj, mine], ...others.map(r => [r.p, r.lines.map(l => ({ ...l }))])]);
   L.orderRows.forEach((x, i) => { const ln = mine[i]; if (ln._shared) { x.src = ln._needs_sourcing; x.sh = ln; } });
   L.toSource = L.orderRows.filter(x => x.src > 0).sort((a, b) => b.src - a.src);
